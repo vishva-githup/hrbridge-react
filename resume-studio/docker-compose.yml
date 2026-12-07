@@ -1,0 +1,33 @@
+# Resume Builder's own database. Nothing else connects here: one server,
+# one volume, one port (5434) — deliberately NOT 5433, which belongs to the
+# college-platform project's Postgres. Start it with:
+#
+#   docker compose up -d
+#
+# then point the backend at it (backend/run-dev.ps1 does both):
+#
+#   $env:DATABASE_URL = "postgresql://dev:dev@127.0.0.1:5434/resume_builder"
+name: resume-builder
+
+services:
+  db:
+    image: postgres:16
+    container_name: resume-builder-db
+    environment:
+      POSTGRES_USER: dev
+      POSTGRES_PASSWORD: dev
+      POSTGRES_DB: resume_builder
+    ports:
+      # 127.0.0.1 only: a dev database must never bind to the whole network.
+      # 5434, because 5432 is local Postgres and 5433 is college-platform.
+      - "127.0.0.1:5435:5432"
+    volumes:
+      - resume-builder-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dev -d resume_builder"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  resume-builder-pgdata:

@@ -1,0 +1,119 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+import { AdminTabs } from "@/components/AdminTabs";
+import { PageHeader } from "@/components/PageHeader";
+import { api, type AdminUser, type User } from "@/lib/api";
+
+export default function AdminUsersPage() {
+  const [me, setMe] = useState<User | null>(null);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [total, setTotal] = useState(0);
+  const [q, setQ] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async (query: string) => {
+    const out = await api.admin.users({ q: query || undefined, limit: 50 });
+    setUsers(out.users);
+    setTotal(out.total);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void api.auth.me()
+      .then((u) => {
+        if (!active) return;
+        setMe(u);
+        if (!u.is_admin) {
+          setError("Admins only.");
+          return;
+        }
+        return load("").catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Load failed"));
+      })
+      .catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Load failed"));
+    return () => {
+      active = false;
+    };
+  }, [load]);
+
+  const toggle = async (u: AdminUser) => {
+    setBusy(u.id);
+    setError(null);
+    try {
+      const out = await api.admin.setAdmin(u.id, !u.is_admin);
+      setUsers((current) => current.map((x) => (x.id === u.id ? { ...x, is_admin: out.is_admin } : x)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Update failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (error || (me && !me.is_admin)) {
+    return (
+      <div className="mx-auto max-w-xl space-y-5">
+        <AdminTabs />
+        <div className="card p-6 text-center" role="alert"><p className="font-bold">🔒 {error ?? "Admins only."}</p></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="Admin portal"
+        title={`Users · ${total}`}
+        description="Everyone with an account on this workspace."
+        accent="ink"
+      />
+      <AdminTabs />
+      <section className="card flex flex-wrap gap-2 p-4" aria-label="Search users">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") void load(q).catch(() => undefined); }}
+          type="search"
+          enterKeyHint="search"
+          placeholder="Search name or email…"
+          className="field-input max-w-xs"
+        />
+        <button onClick={() => void load(q).catch(() => undefined)} className="btn-secondary px-4 py-2 text-sm">Search</button>
+      </section>
+      {error ? <p role="alert" className="text-sm text-[var(--color-ember-deep)]">{error}</p> : null}
+      <div className="grid gap-4 md:grid-cols-2">
+        {users.map((u) => (
+          <article key={u.id} className="card flex flex-col p-5">
+            <p className="flex flex-wrap items-center gap-1.5">
+              {u.is_admin ? (
+                <span className="chip font-bold" style={{ background: "var(--color-pine-deep)", color: "#fff" }}>admin</span>
+              ) : (
+                <span className="chip border border-[var(--color-line)] bg-white">user</span>
+              )}
+              <span className="ml-auto text-xs text-[var(--color-muted)]">
+                {u.last_seen ? `active ${new Date(u.last_seen * 1000).toLocaleDateString()}` : "never seen"}
+              </span>
+            </p>
+            <h2 className="mt-1 truncate font-bold">{u.name || "Unnamed"}</h2>
+            <p className="truncate text-xs text-[var(--color-muted)]">{u.email}</p>
+            <p className="mt-1 text-xs tabular-nums text-[var(--color-muted)]">
+              {u.resumes} resumes · {u.posts} stories
+            </p>
+            <div className="mt-3">
+              <button
+                onClick={() => void toggle(u)}
+                disabled={busy === u.id || (me !== null && u.id === me.id)}
+                title={me !== null && u.id === me.id ? "You cannot change your own access" : undefined}
+                className="btn-secondary px-3 py-1.5 text-xs disabled:opacity-50"
+              >
+                {busy === u.id ? "…" : u.is_admin ? "Remove admin" : "Make admin"}
+              </button>
+            </div>
+          </article>
+        ))}
+      </div>
+      {users.length === 0 ? <p className="text-sm text-[var(--color-muted)]">No users match.</p> : null}
+    </div>
+  );
+}

@@ -1,0 +1,14 @@
+<!-- EMAIL TO THE ORGANIZATION (ORG_EMAIL) when someone sends the home page enquiry form -->
+<tr><td style="padding:34px 32px 10px 32px;">
+  <p style="margin:0 0 6px 0;font-size:12px;letter-spacing:1px;color:#fc6575;font-weight:bold;">NEW {{kind}} ENQUIRY</p>
+  <h1 style="margin:0 0 14px 0;font-size:24px;line-height:1.3;color:#0249ac;">{{name}} sent a message</h1>
+  <p style="margin:0 0 20px 0;font-size:15px;line-height:1.7;color:#222222;">
+    Someone submitted the enquiry form on the HR Bridge website. Please follow up soon.
+  </p>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-radius:8px;overflow:hidden;">
+    {{{detailsTable}}}
+  </table>
+</td></tr>
+<tr><td align="center" style="padding:24px 32px 34px 32px;">
+  <a href="mailto:{{email}}?subject=Regarding%20your%20enquiry%20to%20HR%20Bridge" style="display:inline-block;background:#0249ac;color:#ffffff;text-decoration:none;font-weight:bold;font-size:14px;padding:13px 30px;border-radius:8px;">REPLY TO {{name}}</a>
+</td></tr>

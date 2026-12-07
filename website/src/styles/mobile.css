@@ -1,0 +1,118 @@
+/* =====================================================================
+   MOBILE STYLES  (phones: screens up to 700px wide)
+   Only the things that CHANGE on phones. Loaded after desktop.css and tablet.css.
+   Order in this file: Base, Header/Footer, Home, Jobs, Blog, Popup, Floating buttons
+   ===================================================================== */
+@media (max-width: 700px) {
+
+  /* ---------- BASE ---------- */
+  body { font-size: 15px; }
+  .container { padding: 0 16px; }
+  .section { padding: 46px 0; }
+  .heading { font-size: clamp(26px, 8vw, 34px); }
+  .page-title { font-size: 34px; margin: 28px 0 18px; }
+
+  /* ---------- HEADER + FOOTER ---------- */
+  .logo img { height: 54px; }
+  .footer { padding: 36px 0 16px; }
+  .footer-grid { grid-template-columns: 1fr; gap: 26px; }
+  .footer-map { height: 220px; }
+  .footer-bottom { flex-direction: column; text-align: center; font-size: 13px; }
+
+  /* ---------- HOME: hero ---------- */
+  .hero { padding-top: 12px; }
+  .hero-chip { font-size: clamp(30px, 10vw, 42px); padding: 2px 14px 4px; }
+  .hero-line { font-size: clamp(24px, 7.5vw, 32px); }
+  .decor-hero { display: none; }
+  .hero-form form { grid-template-columns: 1fr; }
+  .strip { grid-template-columns: 1fr; }
+  .strip li { padding: 14px 10px; }
+  .strip li + li::before { display: none; }
+  .strip li + li { border-top: 1px solid rgba(255, 255, 255, .35); }
+
+  /* ---------- HOME: about ---------- */
+  .about { border-radius: 40px 0 80px 0; padding: 56px 0 50px; }
+  .about-top { flex-direction: column; align-items: flex-start; gap: 28px; }
+  .badge { width: 120px; height: 120px; }
+  .decor-about { width: 110px; opacity: .3; }
+  .vm-grid { grid-template-columns: 1fr; margin-top: 30px; }
+  .vm-card { min-height: 0; }
+
+  /* ---------- HOME: why / mandate / problems ---------- */
+  .why-boxes { grid-template-columns: 1fr; grid-template-rows: none; }
+  .why-box { min-height: 92px; }
+  .decor-why { display: none; }
+  .mandate { border-radius: 40px 0 40px 0; padding: 36px 0; }
+  .mandate-photo { border-radius: 24px 24px 60px 24px; }
+  .decor-mandate-a { width: 90px; }
+  .decor-mandate-b, .decor-problems, .mandate-dot { display: none; }
+  .problem-grid { grid-template-columns: 1fr; }
+  .problem-card:nth-child(5) { width: auto; }
+
+  /* ---------- HOME: industries, complexity, architecture ---------- */
+  .industries-box { border-radius: 0 40px 0 40px; padding: 40px 14px 44px; }
+  .pill { padding: 7px 14px; font-size: 12.5px; }
+  .industry-info { grid-template-columns: 1fr; gap: 18px; }
+  .blue-cards { grid-template-columns: 1fr; }
+  .blue-card { min-height: 0; padding-bottom: 96px; }
+  .decor-complexity-a, .decor-complexity-b { display: none; }
+  .arch-box, .arch-box.photo-first { flex-direction: column; align-items: flex-start; text-align: left; }
+  .photo-first .arch-n { text-align: left; }
+  .arch-box.photo-first { border-right-width: 0; border-left-width: 2px; border-radius: 14px 0 0 14px; }
+  .arch-box img { width: 100%; height: 170px; }
+  .decor-arch { display: none; }
+
+  /* ---------- HOME: engagement, evaluation, market ---------- */
+  .eng-grid { grid-template-columns: 1fr; }
+  .decor-engagement, .decor-eval, .decor-market-a, .decor-market-b, .decor-working, .decor-beyond-a, .decor-beyond-b { display: none; }
+  .eval-row { grid-template-columns: 1fr; gap: 2px; }
+  .market-grid { grid-template-columns: 1fr; }
+
+  /* ---------- HOME: working with, beyond, faq, cta ---------- */
+  .accordion-blue { padding: 8px 16px; }
+  .beyond-list { padding: 14px 14px; }
+  .faq { border-radius: 40px 0 40px 0; padding: 44px 0 36px; }
+  .accordion.cols-2 { grid-template-columns: 1fr; gap: 0; }
+  .cta { padding: 46px 0; }
+  .cta-btns { flex-direction: column; align-items: stretch; }
+
+  /* ---------- JOBS: listing ---------- */
+  .search { padding: 16px; }
+  .search-fields { grid-template-columns: 1fr; }
+  .clear-btn { width: 100%; justify-content: center; margin: 10px 0 0; }
+  .job-grid { grid-template-columns: 1fr; }
+  .job-card { border-radius: 40px 40px 40px 0; }
+
+  /* ---------- JOBS: single job page ---------- */
+  .job-single { padding: 26px 16px; }
+  .job-main h1 { font-size: 28px; }
+  .titlebar { flex-direction: column; align-items: flex-start; }
+  .job-side { grid-template-columns: 1fr; }
+  .jd h3 { font-size: 19px; }
+
+  /* ---------- APPLY POPUP (every field full width) ---------- */
+  .modal { padding: 10px; align-items: flex-end; }
+  .modal-box { max-height: 94vh; padding: 14px 10px 16px; border-radius: 15px 15px 0 0; }
+  .modal-box h3 { font-size: 22px; }
+  .apply-form { grid-template-columns: 1fr; gap: 10px; }
+  .dropzone { flex-wrap: wrap; }
+  .dz-limit { flex-basis: 100%; }
+
+  /* ---------- BLOG ---------- */
+  .blog-title { margin-bottom: 26px; }
+  .blog-grid { grid-template-columns: 1fr; }
+  .post-page { padding-top: 22px; }
+  .post-body h2 { font-size: 22px; }
+  .post-nav { flex-direction: column; }
+  .post-nav a { max-width: 100%; }
+  .recent-card { grid-template-columns: 1fr; }
+  .comment-row { grid-template-columns: 1fr; }
+
+  /* ---------- FLOATING BUTTONS ---------- */
+  .float-side { top: auto; bottom: 74px; }
+  .to-top { right: 14px; bottom: 14px; }
+
+  /* ---------- RESUME STUDIO LINK (merge): Apply popup, first screen ---------- */
+  .choice-grid { grid-template-columns: 1fr; }
+  .choice-card ul { flex: none; }
+}

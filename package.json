@@ -1,0 +1,13 @@
+{
+  "name": "hrbridge-merged",
+  "private": true,
+  "description": "HR Bridge website (PART 1) + Resume Studio (PART 2), connected so a candidate can build a resume while applying for a job.",
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "node scripts/dev-all.mjs",
+    "build:website": "npm --prefix website run build",
+    "build:studio": "npm --prefix resume-studio/frontend run build",
+    "check": "npm --prefix website run build && npm --prefix resume-studio/frontend run typecheck && npm --prefix resume-studio/frontend run lint"
+  }
+}

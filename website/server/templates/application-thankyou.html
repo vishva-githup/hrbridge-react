@@ -1,0 +1,33 @@
+<!-- EMAIL TO THE CANDIDATE after they submit a job application / resume -->
+<tr><td style="padding:34px 32px 8px 32px;">
+  <p style="margin:0 0 6px 0;font-size:14px;color:#5b6475;">Hi {{name}},</p>
+  <h1 style="margin:0 0 14px 0;font-size:26px;line-height:1.25;color:#0249ac;">Thank you for applying!</h1>
+  <p style="margin:0 0 18px 0;font-size:15px;line-height:1.7;color:#222222;">
+    We have received your application for <b style="color:#0249ac;">{{jobLine}}</b>. Our recruitment team will review your profile carefully.
+  </p>
+
+  <!-- HR BRIDGE LINK (merge): a line about the Resume Studio. Empty when the resume was uploaded on the website. -->
+  {{{studioNote}}}
+
+  <!-- summary box -->
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f6ff;border-left:4px solid #fc6575;border-radius:8px;margin:0 0 22px 0;">
+    <tr><td style="padding:14px 18px;font-size:14px;line-height:1.8;color:#222222;">
+      <b>Role:</b> {{jobTitle}}<br>
+      <b>Submitted on:</b> {{submittedAt}}
+    </td></tr>
+  </table>
+
+  <h2 style="margin:0 0 10px 0;font-size:17px;color:#111111;">What happens next?</h2>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.7;color:#222222;">
+    <tr><td width="34" valign="top" style="padding:4px 0;"><span style="display:inline-block;width:24px;height:24px;line-height:24px;text-align:center;border-radius:12px;background:#ffd929;color:#0249ac;font-weight:bold;">1</span></td><td style="padding:4px 0;">We review your resume against the role requirements.</td></tr>
+    <tr><td width="34" valign="top" style="padding:4px 0;"><span style="display:inline-block;width:24px;height:24px;line-height:24px;text-align:center;border-radius:12px;background:#ffd929;color:#0249ac;font-weight:bold;">2</span></td><td style="padding:4px 0;">If your profile matches, a recruiter will call or email you within a few working days.</td></tr>
+    <tr><td width="34" valign="top" style="padding:4px 0;"><span style="display:inline-block;width:24px;height:24px;line-height:24px;text-align:center;border-radius:12px;background:#ffd929;color:#0249ac;font-weight:bold;">3</span></td><td style="padding:4px 0;">We coordinate your interviews and support you until joining.</td></tr>
+  </table>
+
+  <p style="margin:20px 0 0 0;font-size:13px;line-height:1.7;color:#5b6475;">
+    HR Bridge never charges candidates any fee. If anyone asks you for money in our name, please tell us at once.
+  </p>
+</td></tr>
+<tr><td align="center" style="padding:22px 32px 34px 32px;">
+  <a href="{{siteUrl}}/current-openings" style="display:inline-block;background:#fc6575;color:#ffffff;text-decoration:none;font-weight:bold;font-size:14px;padding:13px 30px;border-radius:8px;">VIEW MORE OPENINGS</a>
+</td></tr>

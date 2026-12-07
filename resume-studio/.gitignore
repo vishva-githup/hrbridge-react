@@ -1,0 +1,30 @@
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+.next/
+out/
+dist/
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.local
+.env.*.local
+dev.log
+dev.err.log
+coverage/
+.coverage
+htmlcov/
+tsconfig.tsbuildinfo
+
+# Playwright + test artifacts (regenerable, machine-local)
+frontend/test-results/
+frontend/playwright-report/
+backend/.pytest_cache/
+.pytest_cache/
+
+# Agent tooling (local-only sessions, critiques, MCP wiring)
+.reticle/
+.impeccable/
+.mcp.json

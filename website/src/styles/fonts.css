@@ -1,0 +1,6 @@
+/* YOUR OWN FONT FILES (from the site). Loaded with @font-face so the browser
+   downloads them from /src/assets/fonts. */
+@font-face { font-family: 'Adver Gothic'; src: url('../assets/fonts/Adver-Gothic.ttf') format('truetype'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Berlin Sans FB'; src: url('../assets/fonts/BRLNSR.ttf') format('truetype'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Berlin Sans FB'; src: url('../assets/fonts/BRLNSDB.ttf') format('truetype'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Berlin Sans FB'; src: url('../assets/fonts/BRLNSB.ttf') format('truetype'); font-weight: 700; font-display: swap; }

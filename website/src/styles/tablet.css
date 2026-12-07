@@ -1,0 +1,81 @@
+/* =====================================================================
+   TABLET STYLES  (screens up to 1024px wide: iPad, small laptops)
+   Only the things that CHANGE on tablet. Everything else comes from desktop.css.
+   Order in this file: Header/Footer, Home, Jobs, Blog, Popup
+   ===================================================================== */
+@media (max-width: 1024px) {
+
+  /* ---------- HEADER (menu becomes a hamburger) ---------- */
+  .header-inner { padding: 8px 20px; }
+  .logo img { height: 62px; }
+  .burger { display: flex; }
+  .nav { display: none; position: absolute; top: 100%; left: 0; right: 0; flex-direction: column; gap: 14px; padding: 16px 24px 24px; background: #fff; box-shadow: 0 10px 20px rgba(0, 0, 0, .1); }
+  .nav.open { display: flex; }
+
+  /* ---------- FOOTER ---------- */
+  .footer-grid { grid-template-columns: 1fr 1fr; }
+  .footer-map { grid-column: 1 / -1; height: 260px; }
+
+  /* ---------- HOME: hero ---------- */
+  .hero-grid { grid-template-columns: 1fr; gap: 30px; }
+  .decor-hero { width: 120px; opacity: .35; }
+  .strip { grid-template-columns: 1fr 1fr; }
+  .strip li:nth-child(3)::before { display: none; }
+
+  /* ---------- HOME: about ---------- */
+  .about { border-radius: 60px 0 120px 0; padding: 70px 0 60px; }
+  .badge { margin-right: 0; }
+  .decor-about { width: 200px; opacity: .6; }
+
+  /* ---------- HOME: why / mandate ---------- */
+  .why-grid, .mandate-grid { grid-template-columns: 1fr; }
+  .why-photo { min-height: 280px; max-height: 360px; }
+  .mandate-photo-wrap { justify-content: flex-start; padding-right: 0; }
+  .mandate-dot { display: none; }
+  .mandate-photo { max-width: 100%; }
+
+  /* ---------- HOME: problems (2 cards per row, last one centred) ---------- */
+  .decor-problems { opacity: .5; width: 180px; }
+  .problem-grid { grid-template-columns: repeat(2, 1fr); }
+  .problem-card, .problem-card:nth-child(4), .problem-card:nth-child(5) { grid-column: auto; }
+  .problem-card:nth-child(5) { grid-column: 1 / -1; width: calc(50% - 10px); justify-self: center; }
+
+  /* ---------- HOME: industries, complexity, architecture ---------- */
+  .industries-box { padding: 56px 20px 60px; }
+  .blue-cards { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .arch-grid { grid-template-columns: 1fr; }
+  .decor-arch { opacity: .35; }
+
+  /* ---------- HOME: engagement, evaluation, market ---------- */
+  .decor-engagement { opacity: .4; width: 200px; }
+  .eval-grid { grid-template-columns: 1fr; gap: 30px; }
+  .decor-eval { opacity: .25; }
+  .market-grid { grid-template-columns: repeat(2, 1fr); }
+  .decor-market-a, .decor-market-b { opacity: .5; width: 150px; }
+
+  /* ---------- HOME: working with, beyond, faq ---------- */
+  .working-grid, .beyond-grid { grid-template-columns: 1fr; }
+  .faq { border-radius: 70px 0 70px 0; padding: 60px 0 50px; }
+  .mandate { border-radius: 70px 0 70px 0; }
+
+  /* ---------- JOBS: listing ---------- */
+  .search-fields { grid-template-columns: repeat(3, 1fr); }
+  .job-grid { grid-template-columns: repeat(2, 1fr); }
+
+  /* ---------- JOBS: single job page (sidebar boxes sit side by side) ---------- */
+  .job-wrap { grid-template-columns: 1fr; gap: 28px; }
+  .job-side { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+  .job-side .sbox { margin-bottom: 0; }
+
+  /* ---------- APPLY POPUP ---------- */
+  .modal-box { max-width: 600px; }
+
+  /* ---------- BLOG ---------- */
+  .blog-grid { grid-template-columns: repeat(2, 1fr); }
+  .post-layout { grid-template-columns: 1fr; }
+  .post-side { position: static; }
+  .recent-card { grid-template-columns: repeat(2, 1fr); }
+
+  /* ---------- RESUME STUDIO LINK (merge): Apply popup, first screen ---------- */
+  .choice-card { padding: 16px; }
+}
