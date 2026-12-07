@@ -13,9 +13,9 @@ const cards = [
 
 // small yellow line icon inside the ring of each card (simple SVG shapes)
 const ringIcons = [
-  <path key="a" d="M9 7h6l3 3v8H9zM15 7v3h3M12 13l2 2" />,
-  <path key="b" d="M8 8h8v8H8zM10 11h4M10 13h3" />,
-  <><circle key="c" cx="11" cy="11" r="3" /><path key="d" d="M16 16l3 3M8 17c0-2 1.5-3 3-3" /></>,
+  <path key="a" d="M8 3h6l5 5v13H8zM14 3v5h5M11 12h5M11 16h5" />,
+  <path key="b" d="M4 19V5M4 19h16M8 15l4-4 3 3 5-7" />,
+  <><circle key="c" cx="11" cy="11" r="6" /><path key="d" d="m16 16 4 4M8.5 11h5M11 8.5v5" /></>,
 ]
 
 export default function SearchComplexity() {
