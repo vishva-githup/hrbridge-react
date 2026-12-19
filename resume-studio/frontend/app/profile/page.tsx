@@ -49,10 +49,14 @@ function isBlankProfile(p: Profile): boolean {
 function fillWouldAdd(current: Profile, built: Profile): boolean {
   if (!current.phone.trim() && built.phone) return true;
   if (!current.location.trim() && built.location) return true;
+  if (!current.website.trim() && built.website) return true;
+  if (!current.linkedin.trim() && built.linkedin) return true;
   if (!current.summary.trim() && built.summary) return true;
   if (current.skills.length === 0 && built.skills.length > 0) return true;
   if (current.experience.length === 0 && built.experience.length > 0) return true;
   if (current.education.length === 0 && built.education.length > 0) return true;
+  if (current.projects.length === 0 && built.projects.length > 0) return true;
+  if (current.certifications.length === 0 && built.certifications.length > 0) return true;
   return false;
 }
 
@@ -66,6 +70,8 @@ export default function ProfilePage() {
   const router = useRouter();
   const [profile, setProfile] = useState<Profile>(blankProfile());
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadTick, setLoadTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +91,7 @@ export default function ProfilePage() {
         const fresh = { ...blankProfile(), ...p };
         setProfile(fresh);
         setLoaded(true);
+        setLoadFailed(false);
         // Auto-fill from the parsed resume: a blank profile fills itself
         // (and saves once — there is nothing to lose); a filled one gets
         // a one-click overwrite only when the resume would add something.
@@ -95,17 +102,23 @@ export default function ProfilePage() {
           setProfile(built);
           void api.profile.save(built)
             .then((out) => active && setProfile({ ...blankProfile(), ...out }))
-            .catch(() => undefined);
+            .catch(() => active && setFillNote("Filled from your current resume on this page, but saving it to your profile failed. Press Save profile to save it."));
           setFillNote("Filled from your current resume. Review and Save any tweak.");
         } else if (fillWouldAdd(fresh, built)) {
           setCanFill(true);
         }
       })
-      .catch((err: unknown) => active && (setError(err instanceof Error ? err.message : "Could not load profile"), setLoaded(true)));
+      .catch((err: unknown) => {
+        if (!active) return;
+        // Keep the blank form locked: enabling Save here would let one edit
+        // overwrite the real server profile with mostly-empty fields.
+        setError(err instanceof Error ? err.message : "Could not load profile");
+        setLoadFailed(true);
+      });
     return () => {
       active = false;
     };
-  }, [authed]);
+  }, [authed, loadTick]);
 
   if (!authed) return <AuthGateFallback />;
 
@@ -114,11 +127,7 @@ export default function ProfilePage() {
     setSavedAt(null);
   };
 
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const clean: Profile = {
+  const cleanProfile = (): Profile => ({
         ...profile,
         phone: profile.phone.trim(),
         location: profile.location.trim(),
@@ -139,8 +148,13 @@ export default function ProfilePage() {
           .filter((p) => p.name.trim() || p.detail.trim())
           .slice(0, 20)
           .map((p) => ({ name: p.name.trim(), detail: p.detail.trim() })),
-      };
-      const out = await api.profile.save(clean);
+      });
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const out = await api.profile.save(cleanProfile());
       setProfile({ ...blankProfile(), ...out });
       setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     } catch (err) {
@@ -152,10 +166,32 @@ export default function ProfilePage() {
 
   const lines = (v: string) => v.split("\n");
 
-  const startFromProfile = () => {
-    const current = loadLocal();
-    saveLocal(blankResumeFromProfile(profile), current?.jd ?? "", current?.company ?? "", current?.role ?? "");
-    router.push("/editor");
+  const startFromProfile = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // Save first: starting a resume from unsaved edits silently stranded
+      // them on this page when the user later came back.
+      const out = await api.profile.save(cleanProfile());
+      const saved = { ...blankProfile(), ...out };
+      setProfile(saved);
+      setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+      const current = loadLocal();
+      if (current?.resume && hasResumeContent(current.resume)) {
+        if (!window.confirm("Start a new resume from this profile? It replaces the resume currently loaded in your editor (saved copies in Dashboard are untouched). Continue?")) return;
+      }
+      const res = saveLocal(blankResumeFromProfile(saved), current?.jd ?? "", current?.company ?? "", current?.role ?? "");
+      if (!res.ok) {
+        setError(res.error ?? "Profile saved, but the new resume could not be prepared on this device.");
+        return;
+      }
+      router.push("/editor");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the profile first. Nothing was changed; press Save profile, then try again.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const fillFromResume = async () => {    const resume = loadLocal()?.resume ?? null;
@@ -206,7 +242,13 @@ export default function ProfilePage() {
         </section>
       ) : null}
 
-      {!loaded ? (
+      {loadFailed ? (
+        <div className="card space-y-3 p-6" role="alert">
+          <p className="font-semibold">Your saved profile could not be loaded.</p>
+          <p className="text-sm text-[var(--color-muted)]">The form stays locked so a blank page can never overwrite your real profile. Try loading again.</p>
+          <button type="button" onClick={() => { setError(null); setLoadFailed(false); setLoadTick((t) => t + 1); }} className="btn-primary min-h-[44px] px-4 py-2.5 text-sm">Try again</button>
+        </div>
+      ) : !loaded ? (
         <div className="space-y-4" aria-busy="true" aria-label="Loading profile">
           <div className="card glass h-32 animate-pulse" />
           <div className="card glass h-64 animate-pulse" />
@@ -378,7 +420,7 @@ export default function ProfilePage() {
             </div>
           </div>
           <div className="flex flex-col items-center gap-2 pt-2 text-center">
-            <button onClick={startFromProfile} className="btn-primary px-6 py-2.5 text-sm">New resume from this profile <Icon name="arrow_forward" /></button>
+            <button onClick={() => void startFromProfile()} disabled={busy} className="btn-primary px-6 py-2.5 text-sm disabled:opacity-50">{busy ? "Saving profile first…" : <>New resume from this profile <Icon name="arrow_forward" /></>}</button>
             <p className="text-sm text-[var(--color-muted)]">
               Prefills a blank resume with everything above.{" "}
               <Link href="/editor" className="font-semibold underline underline-offset-2">Open the editor</Link>

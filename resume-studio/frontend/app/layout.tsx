@@ -1,3 +1,4 @@
+import { ReticleDev } from './reticle-dev';
 import type { Metadata, Viewport } from "next";
 import { Archivo_Black, Inter } from "next/font/google";
 import localFont from "next/font/local";
@@ -24,10 +25,12 @@ const symbols = localFont({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3001"),
+  // No localhost fallback and no site-wide canonical "/": only an explicit
+  // NEXT_PUBLIC_SITE_URL may mint absolute URLs, and each page owns its
+  // canonical (the root layout must not claim every route is the home page).
+  ...(process.env.NEXT_PUBLIC_SITE_URL ? { metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL) } : {}),
   title: "HRBridge Studio: ATS resume builder",
   description: "HRBridge corporate resume studio: score against any JD, get AI guidance, and export in board-ready formats.",
-  alternates: { canonical: "/" },
   robots: { index: true, follow: true },
 };
 
@@ -42,7 +45,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" data-scroll-behavior="smooth" className={`${sans.variable} ${display.variable} ${symbols.variable}`}>
-      <body>
+      <body>{process.env.NODE_ENV === 'development' ? <ReticleDev /> : null}
         <a href="#main-content" className="skip-link">
           Skip to content
         </a>

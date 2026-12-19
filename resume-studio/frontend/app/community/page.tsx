@@ -24,7 +24,7 @@ const OUTCOMES = [
 
 /**
  * Community hiring stories: filterable reviews of what got real people
- * hired â€” company, role, the exact changes, the outcome. Contact details
+ * hired — company, role, the exact changes, the outcome. Contact details
  * never publish; authors appear by first name only.
  */
 export default function CommunityPage() {
@@ -36,6 +36,8 @@ export default function CommunityPage() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [voting, setVoting] = useState<string | null>(null);
+  const [voted, setVoted] = useState<Record<string, boolean>>({});
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [applying, setApplying] = useState<string | null>(null);
   const router = useRouter();
@@ -100,7 +102,7 @@ export default function CommunityPage() {
         }
       }
     } catch {
-      /* profile is a nice-to-have â€” the builder still opens in the format */
+      /* profile is a nice-to-have — the builder still opens in the format */
     } finally {
       setApplying(null);
     }
@@ -111,13 +113,64 @@ export default function CommunityPage() {
     setVoting(id);
     try {
       const res = await api.community.upvote(id);
+      setVoted((v) => ({ ...v, [id]: true }));
       if (!res.duplicate) {
         setPosts((current) => current.map((p) => (p.id === id ? { ...p, votes: p.votes + 1 } : p)));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upvote failed â€” sign in first?");
+      setError(err instanceof Error ? err.message : "Upvote failed — sign in first?");
     } finally {
       setVoting(null);
+    }
+  };
+
+  const removePost = async (post: CommunityPost) => {
+    if (!window.confirm(`Delete your story about ${post.company || "this company"}? This can't be undone.`)) return;
+    setDeleting(post.id);
+    setError(null);
+    try {
+      await api.community.remove(post.id);
+      setPosts((current) => current.filter((p) => p.id !== post.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete that story.");
+    } finally {
+      setDeleting(null);
+    }
+  };
+
+  const loadMore = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const out = await api.community.list({
+        company: company.trim() || undefined,
+        role: role.trim() || undefined,
+        q: q.trim() || undefined,
+        outcome: outcome || undefined,
+        limit: 50,
+        offset: posts.length,
+      });
+      setPosts((prev) => [...prev, ...out]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load more stories");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearFilters = async () => {
+    setCompany("");
+    setRole("");
+    setQ("");
+    setOutcome("");
+    setBusy(true);
+    setError(null);
+    try {
+      setPosts(await api.community.list({ limit: 50 }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load stories");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -126,9 +179,9 @@ export default function CommunityPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="Peer proof Â· anonymized"
+        eyebrow="Peer proof · anonymized"
         title={<BlurText text="Hired here? Here's exactly what changed." />}
-        description="Filter by the company and role you want. Every story lists the concrete changes that survived the screen â€” no names, no contact details, ever."
+        description="Filter by the company and role you want. Every story lists the concrete changes that survived the screen — no names, no contact details, ever."
         accent="pine"
         actions={
           <Magnet strength={12}>
@@ -146,7 +199,7 @@ export default function CommunityPage() {
             value={company}
             onChange={(e) => setCompany(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") void load(); }}
-            placeholder="Google, McKinseyâ€¦"
+            placeholder="Google, McKinsey…"
             enterKeyHint="search"
             className="field-input mt-1"
           />
@@ -157,7 +210,7 @@ export default function CommunityPage() {
             value={role}
             onChange={(e) => setRole(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") void load(); }}
-            placeholder="Product Analystâ€¦"
+            placeholder="Product Analyst…"
             enterKeyHint="search"
             className="field-input mt-1"
           />
@@ -168,7 +221,7 @@ export default function CommunityPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") void load(); }}
-            placeholder="sql, xyz bulletsâ€¦"
+            placeholder="sql, xyz bullets…"
             enterKeyHint="search"
             className="field-input mt-1"
           />
@@ -183,7 +236,7 @@ export default function CommunityPage() {
             </select>
           </label>
           <button onClick={() => void load()} disabled={busy} className="btn-primary shrink-0 px-4 py-2 text-sm disabled:opacity-50">
-            {busy ? "â€¦" : "Filter"}
+            {busy ? "…" : "Filter"}
           </button>
         </div>
       </section>
@@ -197,13 +250,18 @@ export default function CommunityPage() {
         </div>
       ) : posts.length === 0 ? (
         <div className="card space-y-3 p-6 text-center">
-          <p className="font-semibold">No stories match â€” yet.</p>
+          <p className="font-semibold">No stories match — yet.</p>
           <p className="text-sm text-[var(--color-muted)]">
             Be the first to crack this screen. Share what you changed and help the next candidate.
           </p>
-          <Link href="/community/share" className="btn-primary inline-block px-5 py-2.5 text-sm">
-            Share your story
-          </Link>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link href="/community/share" className="btn-primary inline-block px-5 py-2.5 text-sm">
+              Share your story
+            </Link>
+            <button type="button" onClick={() => void clearFilters()} className="btn-secondary min-h-[44px] px-5 py-2.5 text-sm">
+              Clear filters
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
@@ -234,7 +292,7 @@ export default function CommunityPage() {
                 </span>
               </p>
               <h2 className="mt-2 font-bold">
-                {post.role || "Peer story"}{post.company ? ` Â· ${post.company}` : ""}
+                {post.role || "Peer story"}{post.company ? ` · ${post.company}` : ""}
               </h2>
               <p className="mt-1 line-clamp-3 text-[13px] leading-relaxed">{post.story}</p>
               <ul className="mt-3 space-y-1.5 text-[13px]">
@@ -252,10 +310,11 @@ export default function CommunityPage() {
                 </button>
                 <button
                   onClick={() => void upvote(post.id)}
-                  disabled={voting === post.id}
+                  disabled={voting === post.id || voted[post.id]}
+                  aria-pressed={Boolean(voted[post.id])}
                   className="btn-secondary px-3 py-1.5 text-xs disabled:opacity-50"
                 >
-                  {voting === post.id ? "â€¦" : <><Icon name="favorite" fill /> This helped</>}
+                  {voting === post.id ? "…" : voted[post.id] ? <><Icon name="favorite" fill /> Already counted</> : <><Icon name="favorite" fill /> This helped</>}
                 </button>
                 {post.format_id ? (
                   <button
@@ -264,7 +323,16 @@ export default function CommunityPage() {
                     className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
                     title="Open the builder in this story's format, filled with your own career-profile details"
                   >
-                    {applying === post.id ? "â€¦" : <><Icon name="auto_awesome" /> Use this format</>}
+                    {applying === post.id ? "…" : <><Icon name="auto_awesome" /> Use this format</>}
+                  </button>
+                ) : null}
+                {post.mine ? (
+                  <button
+                    onClick={() => void removePost(post)}
+                    disabled={deleting === post.id}
+                    className="btn-secondary px-3 py-1.5 text-xs text-[var(--color-ember-deep)] disabled:opacity-50"
+                  >
+                    {deleting === post.id ? "Deleting…" : "Delete my story"}
                   </button>
                 ) : null}
               </div>
@@ -299,6 +367,13 @@ export default function CommunityPage() {
           ))}
         </div>
       )}
+      {posts.length >= 50 && posts.length % 50 === 0 ? (
+        <div className="flex justify-center">
+          <button type="button" onClick={() => void loadMore()} disabled={busy} className="btn-secondary min-h-[44px] px-5 py-2.5 text-sm disabled:opacity-50">
+            {busy ? "Loading more…" : "Load more stories"}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

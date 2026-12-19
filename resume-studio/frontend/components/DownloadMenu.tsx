@@ -49,6 +49,7 @@ export function DownloadMenu({
   targetPages = null,
   pageSize = "A4",
   hiddenSections = [],
+  sectionOrder = [],
   onError,
   disabledReason,
   onExported,
@@ -60,6 +61,7 @@ export function DownloadMenu({
   targetPages?: number | null;
   pageSize?: string;
   hiddenSections?: string[];
+  sectionOrder?: string[];
   onError: (message: string) => void;
   disabledReason?: string;
   onExported?: (kind: ExportKind) => void;
@@ -69,6 +71,7 @@ export function DownloadMenu({
   const [kind, setKind] = useState<ExportKind>("docx");
   const [doneNote, setDoneNote] = useState<string | null>(null);
   const chevronRef = useRef<HTMLButtonElement>(null);
+  const mainRef = useRef<HTMLButtonElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const reduceMotion = useReducedMotion();
   // House spring lives in lib/motion so every surface settles the same way.
@@ -113,16 +116,21 @@ export function DownloadMenu({
     rememberKind(next);
     if (next === "pdf") {
       window.print();
+      // window.print() blocks until the dialog closes in Chrome, so the
+      // confirmation lands right after: PDF never silently "did nothing".
+      setDoneNote("Print dialog closed. Choose “Save as PDF” there to keep the file.");
+      onExported?.("pdf");
+      requestAnimationFrame(() => mainRef.current?.focus());
       return;
     }
     setBusy(true);
     try {
       if (next === "markdown") {
-        const out = await api.exportMarkdown(resume);
+        const out = await api.exportMarkdown(resume, hiddenSections, sectionOrder);
         const url = URL.createObjectURL(new Blob([out.markdown], { type: "text/markdown" }));
         downloadFile(url, `${stem}.md`);
       } else {
-        const blob = await api.exportDocx(resume, formatId, themeId, targetPages, jd, null, pageSize, hiddenSections);
+        const blob = await api.exportDocx(resume, formatId, themeId, targetPages, jd, null, pageSize, hiddenSections, sectionOrder);
         downloadFile(URL.createObjectURL(blob), `${stem}_${formatId}.docx`);
       }
       // Confirm the handoff: every export says where the file went, and the
@@ -138,14 +146,17 @@ export function DownloadMenu({
       }
       setDoneNote(
         first
-          ? `First one out the door. ${KIND_LABEL[kind]} saved to your downloads. Good luck in there.`
-          : `${KIND_LABEL[kind]} saved to your downloads.`,
+          ? `First one out the door. ${KIND_LABEL[next]} saved to your downloads. Good luck in there.`
+          : `${KIND_LABEL[next]} saved to your downloads.`,
       );
       onExported?.(next);
     } catch (err) {
       onError(err instanceof Error ? err.message : "Export failed. Please try again in a moment.");
     } finally {
       setBusy(false);
+      // Menu selection unmounts the focused item; land focus back on the
+      // main Download button instead of dropping it on <body>.
+      requestAnimationFrame(() => mainRef.current?.focus());
     }
   };
 
@@ -158,7 +169,7 @@ export function DownloadMenu({
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const items = Array.from(
-        wrapRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
+        wrapRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [],
       );
       if (items.length === 0) return;
       const at = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -173,6 +184,7 @@ export function DownloadMenu({
   return (
     <div ref={wrapRef} className="relative inline-flex" onKeyDown={onMenuKeys}>
       <button
+        ref={mainRef}
         type="button"
         onClick={() => void run(kind)}
         disabled={disabled}
@@ -185,7 +197,18 @@ export function DownloadMenu({
       <button
         ref={chevronRef}
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setOpen((v) => {
+            const opening = !v;
+            if (opening) {
+              // Land keyboard focus on the first format so arrows work at once.
+              requestAnimationFrame(() => {
+                wrapRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')[0]?.focus();
+              });
+            }
+            return opening;
+          });
+        }}
         disabled={disabled}
         title={title}
         aria-expanded={open}

@@ -32,7 +32,7 @@ export function FooterNav() {
       {admin ? (
         <>
           <Link href="/admin" className="transition-colors hover:text-[var(--color-ink)]">Admin portal</Link>
-          <Link href="/settings" className="transition-colors hover:text-[var(--color-ink)]">AI Settings</Link>
+          <Link href="/settings" className="transition-colors hover:text-[var(--color-ink)]">Settings</Link>
         </>
       ) : null}
     </>

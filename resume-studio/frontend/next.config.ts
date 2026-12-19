@@ -1,13 +1,15 @@
+import { withReticle } from '@reticlehq/next';
 import type { NextConfig } from "next";
+
+const apiInternalUrl = (process.env.API_INTERNAL_URL ?? "http://127.0.0.1:8102").replace(/\/$/, "");
 
 const nextConfig: NextConfig = {
   async rewrites() {
     return [
-      { source: "/backend/:path*", destination: "http://127.0.0.1:8102/api/:path*" },
-      { source: "/backend-health", destination: "http://127.0.0.1:8102/health" },
-      // HR BRIDGE LINK (merge): the apply popup sends applications to the HR Bridge website's
-      // mail server. Default address below; change it with HRBRIDGE_MAIL_API in frontend/.env.local.
-      { source: "/hrbridge-api/:path*", destination: `${process.env.HRBRIDGE_MAIL_API ?? "http://127.0.0.1:5000"}/api/:path*` },
+      // Server-side only: in split deployments set API_INTERNAL_URL to the
+      // FastAPI service origin. The browser always talks to this Next app.
+      { source: "/backend/:path*", destination: `${apiInternalUrl}/api/:path*` },
+      { source: "/backend-health", destination: `${apiInternalUrl}/health` },
     ];
   },
   async headers() {
@@ -28,4 +30,4 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default withReticle(nextConfig);

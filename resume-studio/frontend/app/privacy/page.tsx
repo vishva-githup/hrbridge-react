@@ -71,7 +71,8 @@ export default function PrivacyPage() {
           <h2 className="font-[family-name:var(--font-display)] text-lg font-bold text-[var(--color-ink)]">Questions or deletion</h2>
           <p className="mt-1">
             Ask your workspace admin, or delete your account data from Settings. Account deletion removes
-            resumes, profile, tracker history, and sessions.
+            resumes, profile, career graph, community stories, and sessions from our servers. Copies stored
+            only on this device (including tracker history) stay on this device until you remove them here.
           </p>
         </div>
         <p className="text-xs text-[var(--color-muted)]">Last updated November 2026. Material changes will be announced in the app before they take effect.</p>

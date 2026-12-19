@@ -14,6 +14,7 @@ export default function AdminOverviewPage() {
   const [me, setMe] = useState<User | null>(null);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -25,15 +26,15 @@ export default function AdminOverviewPage() {
           setError("Admins only. This portal manages keys, users, and the job board.");
           return;
         }
-        return api.admin.overview().then((o) => active && setOverview(o));
+        return api.admin.overview().then((o) => { if (active) { setOverview(o); setError(null); } });
       })
       .catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Could not load admin overview"));
     return () => {
       active = false;
     };
-  }, []);
+  }, [tick]);
 
-  if (error || (me && !me.is_admin)) {
+  if ((error && !me) || (me && !me.is_admin)) {
     return (
       <div className="mx-auto max-w-xl space-y-5">
         <AdminTabs />
@@ -66,6 +67,12 @@ export default function AdminOverviewPage() {
         accent="ink"
       />
       <AdminTabs />
+      {error && me?.is_admin && !overview ? (
+        <div role="alert" className="card flex flex-wrap items-center justify-between gap-2 p-4">
+          <span className="text-sm text-[var(--color-ember-deep)]">{error}</span>
+          <button type="button" onClick={() => { setError(null); setTick((t) => t + 1); }} className="btn-secondary min-h-[44px] shrink-0 px-4 py-2 text-sm">Try again</button>
+        </div>
+      ) : null}
       {!overview ? (
         <div className="card h-40 animate-pulse" aria-busy="true" />
       ) : (

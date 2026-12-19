@@ -17,7 +17,7 @@ import { FormatSketch } from "@/components/FormatSketch";
  * The front door: it converts, nothing else. One headline, one primary CTA,
  * live template proof, three steps, the checker explained, honest FAQ.
  * Signed-in visitors never see it — they go straight to their resumes.
- * Intake lives on /dashboard#start; the editor holds blank canvas. Nothing collects
+ * Intake lives on /upload; the editor holds blank canvas. Nothing collects
  * anything here — every CTA routes into the gated app.
  */
 export default function HomePage() {
@@ -26,13 +26,21 @@ export default function HomePage() {
   const [authedView, setAuthedView] = useState(false);
   const [formats, setFormats] = useState<FormatInfo[]>([]);
   const [formatsReady, setFormatsReady] = useState(false);
+  const [formatsFailed, setFormatsFailed] = useState(false);
+
+  const loadFormats = () => {
+    api.formats()
+      .then((f) => { setFormats(f.formats); setFormatsFailed(false); })
+      .catch(() => setFormatsFailed(true))
+      .finally(() => setFormatsReady(true));
+  };
 
   useEffect(() => {
     const id = requestAnimationFrame(() => {
       setAuthedView(Boolean(getToken()));
       setMounted(true);
     });
-    api.formats().then((f) => setFormats(f.formats)).catch(() => undefined).finally(() => setFormatsReady(true));
+    loadFormats();
     return () => cancelAnimationFrame(id);
   }, []);
 
@@ -89,7 +97,7 @@ export default function HomePage() {
               or start from a blank page
             </Link>
           </div>
-          <p className="mt-3 text-xs text-[var(--color-muted)]">You create a free account first, so every score is saved · takes ~2 min</p>
+          <p className="mt-3 text-xs text-[var(--color-muted)]">Free account · keep the resumes you explicitly save · takes ~2 min</p>
         </Reveal>
 
         {/* What the product outputs: score, gaps, format. */}
@@ -210,6 +218,11 @@ export default function HomePage() {
             ))}
           </div>
         </section>
+      ) : formatsFailed ? (
+        <section aria-label="Formats unavailable" className="band-full p-6 sm:p-10">
+          <p className="text-sm text-[var(--color-muted)]">Format previews are unavailable right now. Creating an account still works; the gallery loads inside.</p>
+          <button type="button" onClick={() => { setFormatsReady(false); loadFormats(); }} className="btn-secondary mt-3 min-h-[44px] px-4 py-2 text-sm">Try again</button>
+        </section>
       ) : null}
 
       {/* ——— Three steps ——— */}
@@ -267,7 +280,7 @@ export default function HomePage() {
         </h2>
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           {[
-            { q: "Do I need an account?", a: "Yes. One free account holds all your resumes, one tailored copy per job, reopenable any time. The app (not just the landing) requires sign-in." },
+            { q: "Do I need an account?", a: "Yes. One free account holds the resumes you choose to save, one tailored copy per job, reopenable any time. The app (not just the landing) requires sign-in." },
             { q: "Will the AI write my resume for me?", a: "No. It tells you what to change and why: wording guidance, stronger verbs, missing proof. Every fact stays yours; it never invents employers, dates, or metrics." },
             { q: "Are the formats really ATS-safe?", a: "The ATS-safe set is single-column, standard headings, real text layer, the same structures parsers read. Creative formats are labeled as such so you choose knowingly." },
             { q: "What happens to my data?", a: "Your resumes stay in your account; community stories are anonymized and contact details are stripped server-side. Export any time, delete any time." },
@@ -292,7 +305,7 @@ export default function HomePage() {
       {/* ——— Final CTA ——— */}
       <Reveal>
         <section className="band-cta p-8 text-center sm:p-12" aria-label="Get started">
-          <h2 className="shiny-light mx-auto max-w-xl font-[family-name:var(--font-display)] text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+          <h2 className="mx-auto max-w-xl font-[family-name:var(--font-display)] text-3xl font-bold tracking-tight text-balance sm:text-4xl">
             Your next job post is the test. Bring a resume that passes it.
           </h2>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">

@@ -5,30 +5,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { UI_SPRING } from "@/lib/motion";
 
-import { api, blankResume, loadLocal, markMilestone, takeFormatChoice, type FormatInfo, type Recommendation, type Resume, type ThemeInfo } from "@/lib/api";
-import { resumeFingerprint, hasResumeContent } from "@/lib/sample";
+import { api, loadLocal, markMilestone, takeFormatChoice, type FormatInfo, type Recommendation, type Resume, type ThemeInfo } from "@/lib/api";
+import { resumeFingerprint, hasResumeContent, isSampleResume, SAMPLE_RESUME } from "@/lib/sample";
 import { Icon } from "@/components/Icon";
 import { PageHeader } from "@/components/PageHeader";
 import { AuthGateFallback, useRequireAuth } from "@/components/RequireAuth";
 import { DownloadMenu } from "@/components/DownloadMenu";
-// HR BRIDGE LINK (merge): the "Applying to HR Bridge" bar. Shows only when the candidate came from an HR Bridge job.
-import { ApplyBar } from "@/components/hrbridge-link/ApplyBar";
 import { Magnet } from "@/components/bits/Magnet";
 import { useRovingRadio } from "@/components/useRovingRadio";
-
-const SAMPLE_RESUME: Resume = {
-  ...blankResume(),
-  name: "Asha Sharma",
-  email: "asha.sharma@email.com",
-  phone: "+91 90000 00001",
-  location: "Pune, Maharashtra",
-  summary: "Product analyst with 4 years in fintech.",
-  skills: ["SQL", "Python", "dbt", "Tableau", "Agile"],
-  experience: [
-    { title: "Product Analyst", company: "PayQ", dates: "2021 to present", bullets: ["Led migration of reporting to dbt, cutting refresh time 60%", "Built dashboards used by 40+ stakeholders"] },
-  ],
-  education: [{ degree: "B.Com", school: "Pune University", dates: "2019" }],
-};
 
 /**
  * The design studio: format gallery with live mini-thumbnails, theme
@@ -43,7 +27,7 @@ export default function BuilderPage() {
   // renders — against labeled sample data, never presented as the user's.
   // A blank-but-present draft counts as no content: rendering the emptiness
   // in 61 tiles helps nobody. Module-level so the identity is stable.
-  const usingSample = !hasResumeContent(resume);
+  const usingSample = !hasResumeContent(resume) || isSampleResume(resume);
   const displayResume: Resume = useMemo(() => (hasResumeContent(resume) ? resume : SAMPLE_RESUME), [resume]);
   const [formats, setFormats] = useState<FormatInfo[]>([]);
   const [themes, setThemes] = useState<ThemeInfo[]>([]);
@@ -85,17 +69,23 @@ export default function BuilderPage() {
       .filter((f): f is FormatInfo => Boolean(f));
   }, [formats, recommendation, formatId]);
   const displayed = showAll ? visibleFormats : recommended;
+  // A pick the user makes while the recommendation is still in flight must
+  // win over the late response.
+  const userPickedRef = useRef({ format: false, theme: false });
   // Arrow-key radiogroups (WAI-APG): arrows move and select, Home/End jump,
   // only the checked option is a tab stop.
   const [formatGroupRef, onFormatKeys, formatTabIndex] = useRovingRadio(
     displayed.map((f) => f.id),
-    (id) => setFormatId(id),
+    (id) => { userPickedRef.current.format = true; setFormatId(id); },
   );
   const [themeGroupRef, onThemeKeys, themeTabIndex] = useRovingRadio(
     themes.map((t) => t.id),
-    (id) => setThemeId(id),
+    (id) => { userPickedRef.current.theme = true; setThemeId(id); },
   );
   const [upvoted, setUpvoted] = useState<Record<string, boolean>>({});
+  const [upvoteBusy, setUpvoteBusy] = useState<Record<string, boolean>>({});
+  const [loadTick, setLoadTick] = useState(0);
+  const [renderTick, setRenderTick] = useState(0);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [fullHtml, setFullHtml] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +109,7 @@ export default function BuilderPage() {
         if (!active) return;
         setFormats(f.formats);
         setThemes(t.themes);
+        setError(null);
         const deep = pendingFormat.current;
         let useDeep = false;
         if (deep && f.formats.some((format) => format.id === deep)) {
@@ -139,8 +130,8 @@ export default function BuilderPage() {
           try {
             const rec = await api.recommend(input.resume, input.jd, input.company || undefined, input.role || undefined);
             if (!active) return;
-            if (!useDeep) setFormatId(rec.format_id);
-            setThemeId(rec.theme_id);
+            if (!useDeep && !userPickedRef.current.format) setFormatId(rec.format_id);
+            if (!userPickedRef.current.theme) setThemeId(rec.theme_id);
             setRecommendation(rec);
           } catch {
             /* recommendation is a nice-to-have */
@@ -154,17 +145,24 @@ export default function BuilderPage() {
     return () => {
       active = false;
     };
-  }, [input, authed]);
+  }, [input, authed, loadTick]);
 
   useEffect(() => {
     if (!authed || formats.length === 0) return;
     let active = true;
+    // Clear the previous full preview while the new one renders: stale HTML
+    // must never sit labelled as the newly selected format/theme.
+    const rid = requestAnimationFrame(() => { if (active) setFullHtml(""); });
     void (async () => {
       try {
         // Thumbnails for what's on screen only (4 by default, not 61) —
         // plus the selected format so the full preview never goes blank.
-        const ids = Array.from(new Set([...displayed.map((f) => f.id), formatId]));
-        const entries = await Promise.all(
+        // Cap the batch at 12: Browse-all must not fire dozens of renders
+        // at once on a low-bandwidth connection; remaining tiles fill in
+        // when selected (the selected id is always included above).
+        // allSettled: one broken format/theme must not blank every tile.
+        const ids = Array.from(new Set([...displayed.slice(0, 12).map((f) => f.id), formatId]));
+        const results = await Promise.allSettled(
           ids.map(async (id) => {
             const key = `${id}:${themeId}`;
             const rendered = await api.render(displayResume, id, themeId);
@@ -173,9 +171,16 @@ export default function BuilderPage() {
         );
         if (!active) return;
         const next: Record<string, string> = {};
-        for (const [key, html] of entries) next[key] = html;
-        setThumbs(next);
-        setFullHtml(next[`${formatId}:${themeId}`] ?? "");
+        let failures = 0;
+        for (const r of results) {
+          if (r.status === "fulfilled") next[r.value[0]] = r.value[1];
+          else failures += 1;
+        }
+        setThumbs((prev) => ({ ...prev, ...next }));
+        const selectedKey = `${formatId}:${themeId}`;
+        setFullHtml(next[selectedKey] ?? "");
+        if (next[selectedKey]) setError(null);
+        else if (failures > 0) setError("Some format previews failed to render. Change the theme or format to retry them.");
       } catch (err: unknown) {
         if (!active) return;
         setError(err instanceof Error ? err.message : "Render failed");
@@ -183,8 +188,9 @@ export default function BuilderPage() {
     })();
     return () => {
       active = false;
+      cancelAnimationFrame(rid);
     };
-  }, [displayResume, displayed, themeId, formatId, authed]); // eslint-disable-line react-hooks/exhaustive-deps -- displayed already fans out to formats/filter/selection
+  }, [displayResume, displayed, themeId, formatId, authed, renderTick]); // eslint-disable-line react-hooks/exhaustive-deps -- displayed already fans out to formats/filter/selection
 
   if (!authed) return <AuthGateFallback />;
 
@@ -201,20 +207,12 @@ export default function BuilderPage() {
 
   return (
     <div className="space-y-6">
-      {/* HR BRIDGE LINK (merge): apply bar (hidden unless the candidate is applying to an HR Bridge job). */}
-      <ApplyBar
-        resume={usingSample ? null : resume}
-        formatId={formatId}
-        themeId={themeId}
-        formatName={formats.find((f) => f.id === formatId)?.name}
-        jd={jd}
-      />
       <div className="no-print">
         <PageHeader
           eyebrow="The gallery"
-          title="Pick a format, dress it up"
-          description={input?.company || input?.role ? `Targeting ${[input?.company, input?.role].filter(Boolean).join(" · ")}` : "Choose an ATS-safe structure, then tune the theme. What you see is what the DOCX carries."}
-          step="Step 4 of 4 · Design"
+          title="Choose a design"
+          description={input?.company || input?.role ? `Recommended for ${[input?.company, input?.role].filter(Boolean).join(" · ")}. Start with one below. You can change it later without losing content.` : "Start with a recommended design. Every format below is a real render. You can change it later without losing content."}
+          step="Step 2 of 5 · Design"
           accent="pine"
         />
         {recommendation ? (
@@ -227,7 +225,16 @@ export default function BuilderPage() {
           </ul>
         ) : null}
         {error ? (
-          <div role="alert" className="mt-3 rounded-xl border-2 border-[var(--color-ember)] bg-white px-4 py-3 text-sm text-[var(--color-ember-deep)]">{error}</div>
+          <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-[var(--color-ember)] bg-white px-4 py-3 text-sm text-[var(--color-ember-deep)]">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => { setError(null); if (formats.length === 0) setLoadTick((t) => t + 1); else setRenderTick((t) => t + 1); }}
+              className="btn-secondary min-h-[44px] shrink-0 px-4 py-2 text-xs"
+            >
+              Try again
+            </button>
+          </div>
         ) : null}
         {usingSample ? (
           <div role="status" className="card glass mt-3 flex flex-wrap items-center gap-3 p-4 text-sm">
@@ -318,7 +325,7 @@ export default function BuilderPage() {
                   role="radio"
                   aria-checked={selected}
                   tabIndex={formatTabIndex(format.id, formatId)}
-                  onClick={() => setFormatId(format.id)}
+                  onClick={() => { userPickedRef.current.format = true; setFormatId(format.id); }}
                   className="block w-full text-left"
                 >
                 <div className="relative mx-3 mt-3 h-56 overflow-hidden rounded-xl border border-[var(--color-line)] bg-white" aria-hidden="true" inert>
@@ -377,18 +384,32 @@ export default function BuilderPage() {
                   )
                 ) : null}
                 </button>
+                <div className="px-4 pb-3">
+                  <Link href={`/preview?format=${encodeURIComponent(format.id)}&theme=${encodeURIComponent(themeId)}`} className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--color-pine-deep)] underline underline-offset-2">
+                    Full-page preview <Icon name="arrow_forward" />
+                  </Link>
+                </div>
                 {format.community ? (
                   <div className="px-4 pb-3">
                     {upvoted[format.id] ? (
                       <span className="text-xs font-semibold text-[var(--color-pine-deep)]"><Icon name="check" /> Upvoted. Thanks!</span>
                     ) : (
                       <button
+                        disabled={Boolean(upvoteBusy[format.id])}
                         onClick={() => {
-                          void api.upvoteFormat(format.id).then(() => setUpvoted((u) => ({ ...u, [format.id]: true }))).catch(() => undefined);
+                          if (upvoteBusy[format.id]) return;
+                          setUpvoteBusy((u) => ({ ...u, [format.id]: true }));
+                          void api.upvoteFormat(format.id)
+                            .then(() => {
+                              setUpvoted((u) => ({ ...u, [format.id]: true }));
+                              setFormats((prev) => prev.map((f) => (f.id === format.id ? { ...f, votes: (f.votes ?? 0) + 1 } : f)));
+                            })
+                            .catch(() => setError("That upvote could not be saved. Try again in a moment."))
+                            .finally(() => setUpvoteBusy((u) => ({ ...u, [format.id]: false })));
                         }}
-                        className="text-xs font-semibold text-[var(--color-pine-deep)] underline underline-offset-2"
+                        className="min-h-[44px] text-xs font-semibold text-[var(--color-pine-deep)] underline underline-offset-2 disabled:opacity-50"
                       >
-                        <Icon name="arrow_upward" /> Upvote this format
+                        <Icon name="arrow_upward" /> {upvoteBusy[format.id] ? "Upvoting…" : "Upvote this format"}
                       </button>
                     )}
                   </div>
@@ -396,6 +417,12 @@ export default function BuilderPage() {
               </motion.div>
             );
           })}
+          {displayed.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[var(--color-line)] p-4 text-sm text-[var(--color-muted)] sm:col-span-3">
+              No formats in this category yet.{" "}
+              <button type="button" onClick={() => setFormatFilter("all")} className="min-h-[44px] font-semibold underline underline-offset-2">Show all formats</button>
+            </p>
+          ) : null}
         </div>
 
         <h2 className="mt-10 font-[family-name:var(--font-display)] text-base font-bold">Theme</h2>
@@ -408,7 +435,7 @@ export default function BuilderPage() {
                 role="radio"
                 aria-checked={selected}
                 tabIndex={themeTabIndex(theme.id, themeId)}
-                onClick={() => setThemeId(theme.id)}
+                onClick={() => { userPickedRef.current.theme = true; setThemeId(theme.id); }}
                 className="card relative flex items-center gap-3 p-3 text-left"
               >
                 {selected ? (
@@ -440,11 +467,27 @@ export default function BuilderPage() {
         </div>
 
         <div className="mt-5 flex flex-wrap gap-2">
-          <Link href="/editor" className="btn-primary px-5 py-2.5 text-sm">
-            Edit live <Icon name="arrow_forward" />
+          <Link
+            href="/editor"
+            onClick={() => {
+              // Persist the gallery choice where the editor loads it
+              // (hrbridge.editor_ui): continuing must never silently
+              // discard the format/theme picked here.
+              try {
+                const raw = localStorage.getItem("hrbridge.editor_ui");
+                const prefs = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+                localStorage.setItem("hrbridge.editor_ui", JSON.stringify({ ...prefs, formatId, themeId }));
+              } catch {
+                /* private mode: the editor falls back to its defaults */
+              }
+              if (resume && hasResumeContent(resume)) markMilestone("designed", resumeFingerprint(resume));
+            }}
+            className="btn-primary px-5 py-2.5 text-sm"
+          >
+            Continue to editor <Icon name="arrow_forward" />
           </Link>
           {usingSample ? (
-            <a href="/dashboard#start" className="btn-secondary px-5 py-2.5 text-sm">
+            <a href="/upload" className="btn-secondary px-5 py-2.5 text-sm">
               Upload yours to export
             </a>
           ) : (

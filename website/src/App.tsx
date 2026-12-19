@@ -8,6 +8,7 @@ import NotFoundPage from './pages/NotFoundPage'
 import SimplePage from './pages/SimplePage'
 import BlogPage from './pages/BlogPage'
 import BlogPostPage from './pages/BlogPostPage'
+import TermsConditionsPage from './pages/TermsConditionsPage'
 
 export default function App() {
   return (
@@ -22,6 +23,7 @@ export default function App() {
         <Route path="/terms-conditions-and-privacy-policy" element={<SimplePage title="Terms & Conditions" />} />
         {/* Blog posts live at the site root, like hrbridge.in/<post-name>. Keep this AFTER the other routes. */}
         <Route path="/:slug" element={<BlogPostPage />} />
+        <Route path="/terms-conditions" element={<TermsConditionsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

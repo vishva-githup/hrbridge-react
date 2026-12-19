@@ -15,6 +15,7 @@ export interface ExperienceItem {
   company: string;
   dates: string;
   bullets: string[];
+  list_style?: "bullets" | "numbers";
 }
 
 export interface EducationItem {
@@ -67,6 +68,7 @@ export interface Resume {
   languages: string[];
   google_scholar: string;
   orcid: string;
+  photo: string;
   profiles: ProfileLink[];
   raw_text: string;
   sections_found: string[];
@@ -613,7 +615,18 @@ export interface AuthResponse {
   user: User;
 }
 
-export interface ServerDoc {
+/** Optional design choices captured with a document or backup. Older account
+ * documents do not have these fields, so consumers fall back without erasing
+ * a choice that is present. */
+export interface DesignMetadata {
+  formatId?: string;
+  themeId?: string;
+  targetPages?: number | null;
+  pageSize?: string;
+  hiddenSections?: string[];
+}
+
+export interface ServerDoc extends DesignMetadata {
   id: string;
   name: string;
   company: string;
@@ -621,6 +634,9 @@ export interface ServerDoc {
   job_description: string;
   score: number | null;
   verdict: string;
+  /** Snake-case design fields as stored by the library API. */
+  format_id?: string;
+  theme_id?: string;
   resume: Resume;
   created_at: string;
   updated_at: string;
@@ -682,7 +698,7 @@ export interface AISettings {
   model: string;
 }
 
-export interface LibraryDoc {
+export interface LibraryDoc extends DesignMetadata {
   id: string;
   name: string;
   updated_at: string;

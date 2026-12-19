@@ -5,11 +5,15 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { UI_SPRING } from "@/lib/motion";
 import { useEffect, useRef, useState } from "react";
 
+import { useRouter } from "next/navigation";
+
 import {
   api,
+  blankResume,
   listTracker,
   loadLocal,
   newLocalId,
+  saveLocal,
   saveTracker,
   todayIso,
   TRACKER_STAGES,
@@ -49,12 +53,18 @@ export default function TrackerPage() {
   const [role, setRole] = useState(() => (typeof window === "undefined" ? "" : (loadLocal().role ?? "")));
   const [formatId, setFormatId] = useState("");
   const [openNote, setOpenNote] = useState<string | null>(null);
+  const router = useRouter();
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState({ company: "", role: "", applied_at: "", formatId: "", coverage: "", job_description: "" });
   // The open note editor takes focus so the keyboard can type straight in.
   const noteRef = useRef<HTMLTextAreaElement | null>(null);
   const reduceMotion = useReducedMotion();
   // House spring lives in lib/motion so every surface settles the same way.
   const [mounted, setMounted] = useState(false);
   const [formats, setFormats] = useState<FormatInfo[]>([]);
+  const [formatsFailed, setFormatsFailed] = useState(false);
+  const [outcomeError, setOutcomeError] = useState<string | null>(null);
+  const [winsError, setWinsError] = useState<string | null>(null);
   const authed = useRequireAuth();
 
   // LocalStorage-backed lists differ between server and client —
@@ -66,13 +76,15 @@ export default function TrackerPage() {
   const [wins, setWins] = useState<{ by_kind: Record<string, number>; win_rate_by_format: Record<string, number> } | null>(null);
 
   const refreshWins = () => {
-    void api.outcomes.summary().then((s) => setWins({ by_kind: s.by_kind, win_rate_by_format: s.win_rate_by_format })).catch(() => undefined);
+    void api.outcomes.summary()
+      .then((s) => { setWins({ by_kind: s.by_kind, win_rate_by_format: s.win_rate_by_format }); setWinsError(null); })
+      .catch(() => setWinsError("Win rates could not be loaded."));
   };
 
   useEffect(() => {
     if (!authed) return;
     refreshWins();
-    api.formats().then((f) => setFormats(f.formats)).catch(() => undefined);
+    api.formats().then((f) => setFormats(f.formats)).catch(() => setFormatsFailed(true));
   }, [authed]);
 
   const persist = (next: TrackerItem[]) => {
@@ -83,7 +95,13 @@ export default function TrackerPage() {
   const add = () => {
     if (!company.trim() && !role.trim()) return;
     const local = loadLocal();
-    persist([freshItem(company.trim(), role.trim(), null, local.jd ?? "", formatId.trim()), ...items]);
+    // Only attach the saved JD when it belongs to this application (same
+    // company or role as the working copy's target). Attaching it blindly
+    // permanently filed the wrong job post on unrelated cards.
+    const sameTarget =
+      (company.trim() !== "" && (local.company ?? "").trim().toLowerCase() === company.trim().toLowerCase()) ||
+      (role.trim() !== "" && (local.role ?? "").trim().toLowerCase() === role.trim().toLowerCase());
+    persist([freshItem(company.trim(), role.trim(), null, sameTarget ? (local.jd ?? "") : "", formatId.trim()), ...items]);
     setCompany("");
     setRole("");
     setFormatId("");
@@ -96,19 +114,70 @@ export default function TrackerPage() {
     );
     persist(next);
     // Outcome learning: terminal moves feed the server-side win model
-    // (deduped per stage so dragging back and forth counts once).
+    // (deduped per stage so dragging back and forth counts once). The card
+    // is marked logged only AFTER the server confirms; a failed call stays
+    // unlogged so moving the card away and back retries instead of
+    // permanently undercounting wins.
     if (item && ["screening", "interview", "offer", "rejected"].includes(stage) && item.outcomeLogged !== stage) {
-      persist(items.map((i) => (i.id === id ? { ...i, stage, outcomeLogged: stage } : i)));
+      setOutcomeError(null);
       void api.outcomes
-        .log({ kind: stage, company: item.company, role: item.role, format_id: item.formatId ?? "" })
-        .catch(() => undefined);
+        .log({ kind: stage, company: item.company, role: item.role, format_id: item.formatId ?? "", application_id: item.id })
+        .then(() => {
+          setItems((prev) => {
+            const updated = prev.map((i) => (i.id === id ? { ...i, outcomeLogged: stage } : i));
+            saveTracker(updated);
+            return updated;
+          });
+          refreshWins();
+        })
+        .catch(() => setOutcomeError(`Couldn't record the ${stage} outcome yet. Move the card to another stage and back to retry.`));
     }
   };
 
   const saveNote = (id: string, notes: string) =>
     persist(items.map((item) => (item.id === id ? { ...item, notes } : item)));
 
-  const remove = (id: string) => persist(items.filter((item) => item.id !== id));
+  const startEdit = (card: TrackerItem) => {
+    setEditingId(card.id);
+    setOpenNote(null);
+    setEditDraft({
+      company: card.company ?? "",
+      role: card.role ?? "",
+      applied_at: card.applied_at ?? "",
+      formatId: card.formatId ?? "",
+      coverage: card.coverage === null || card.coverage === undefined ? "" : String(card.coverage),
+      job_description: card.job_description ?? "",
+    });
+  };
+
+  const saveEdit = (id: string) => {
+    const coverageRaw = editDraft.coverage.trim();
+    const coverage = coverageRaw === "" ? null : Math.max(0, Math.min(100, Number(coverageRaw) || 0));
+    persist(items.map((item) => item.id === id ? {
+      ...item,
+      company: editDraft.company.trim(),
+      role: editDraft.role.trim(),
+      applied_at: editDraft.applied_at.trim() || item.applied_at,
+      formatId: editDraft.formatId.trim() || undefined,
+      coverage,
+      job_description: editDraft.job_description,
+    } : item));
+    setEditingId(null);
+  };
+
+  // Hand this card's target + JD to Jobs/Interview as the working target so
+  // the next page scores/prepares against THIS application, not leftovers.
+  const handoff = (card: TrackerItem, target: "jobs" | "interview") => {
+    const local = loadLocal();
+    saveLocal(local.resume ?? blankResume(), card.job_description ?? "", card.company ?? "", card.role ?? "");
+    router.push(`/${target}`);
+  };
+
+  const remove = (id: string) => {
+    const item = items.find((i) => i.id === id);
+    if (!window.confirm(`Remove the application at ${item?.company || "this company"}? Its notes and saved job post go with it.`)) return;
+    persist(items.filter((item) => item.id !== id));
+  };
 
   if (!mounted || !authed) {
     return (
@@ -144,11 +213,14 @@ export default function TrackerPage() {
           ) : (
             <p className="text-xs text-[var(--color-muted)]">Move cards across stages. Interviews and offers feed the win model per format.</p>
           )}
-          <button onClick={refreshWins} className="ml-auto text-xs font-semibold text-[var(--color-muted)] underline underline-offset-2 hover:text-[var(--color-ink)]">Refresh</button>
+          <button onClick={refreshWins} className="ml-auto min-h-[44px] text-xs font-semibold text-[var(--color-muted)] underline underline-offset-2 hover:text-[var(--color-ink)]">Refresh</button>
         </div>
+        {winsError ? <p role="alert" className="mt-1 text-xs text-[var(--color-ember-deep)]">{winsError} Use Refresh to try again.</p> : null}
+        {outcomeError ? <p role="alert" className="mt-1 text-xs text-[var(--color-ember-deep)]">{outcomeError}</p> : null}
       </section>
 
       <section className="card glass p-4" aria-label="Log an application">
+        <form onSubmit={(e) => { e.preventDefault(); add(); }}>
         <div className="flex flex-wrap items-end gap-2">
           <label className="min-w-40 flex-1">
             <span className="text-xs font-semibold text-[var(--color-muted)]">Company</span>
@@ -159,7 +231,7 @@ export default function TrackerPage() {
             <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="Product Analyst" autoComplete="off" className="field-input mt-1" />
           </label>
           <label className="min-w-32 flex-1">
-            <span className="text-xs font-semibold text-[var(--color-muted)]">Format used <span className="font-normal">(optional)</span></span>
+            <span className="text-xs font-semibold text-[var(--color-muted)]">Format used <span className="font-normal">(optional)</span>{formatsFailed ? " · list unavailable" : ""}</span>
             <select value={formatId} onChange={(e) => setFormatId(e.target.value)} className="field-input mt-1">
               <option value="">No specific format</option>
               {formats.map((f) => (
@@ -167,11 +239,21 @@ export default function TrackerPage() {
               ))}
             </select>
           </label>
-          <button onClick={add} disabled={!company.trim() && !role.trim()} className="btn-primary flex items-center gap-2 px-5 py-2.5 text-sm disabled:opacity-50">
+          <button type="submit" disabled={!company.trim() && !role.trim()} className="btn-primary flex items-center gap-2 px-5 py-2.5 text-sm disabled:opacity-50">
             <Icon name="add" /> Log application
           </button>
-          <Link href="/jobs" className="btn-secondary flex items-center gap-2 px-5 py-2.5 text-sm">Score it in Jobs <Icon name="arrow_forward" /></Link>
+          <Link
+            href="/jobs"
+            onClick={() => {
+              const local = loadLocal();
+              saveLocal(local.resume ?? blankResume(), local.jd ?? "", company.trim(), role.trim());
+            }}
+            className="btn-secondary flex items-center gap-2 px-5 py-2.5 text-sm"
+          >
+            Score it in Jobs <Icon name="arrow_forward" />
+          </Link>
         </div>
+        </form>
       </section>
 
       {items.length === 0 ? (
@@ -206,31 +288,92 @@ export default function TrackerPage() {
                       transition={reduceMotion ? { duration: 0.15 } : UI_SPRING}
                       className="rounded-xl border border-[var(--color-line)] bg-white p-3 text-sm"
                     >
-                      <p className="truncate font-bold">{card.company || "Untitled company"}</p>
-                      {card.role ? <p className="truncate text-xs text-[var(--color-muted)]">{card.role} · {card.applied_at}</p> : <p className="text-xs tabular-nums text-[var(--color-muted)]">{card.applied_at}</p>}
-                      {card.coverage !== null ? (
-                        <p className="chip mt-1.5 inline-block font-bold tabular-nums" style={{ background: "var(--color-pine)", color: "#fff" }}>
-                          {card.coverage}% fit at apply
-                        </p>
-                      ) : null}
+                      {editingId === card.id ? (
+                        <div className="space-y-2">
+                          <label className="block text-xs font-semibold text-[var(--color-muted)]">
+                            Company
+                            <input value={editDraft.company} onChange={(e) => setEditDraft({ ...editDraft, company: e.target.value })} className="field-input mt-0.5 py-1 text-xs" aria-label="Company" />
+                          </label>
+                          <label className="block text-xs font-semibold text-[var(--color-muted)]">
+                            Role
+                            <input value={editDraft.role} onChange={(e) => setEditDraft({ ...editDraft, role: e.target.value })} className="field-input mt-0.5 py-1 text-xs" aria-label="Role" />
+                          </label>
+                          <label className="block text-xs font-semibold text-[var(--color-muted)]">
+                            Applied date
+                            <input type="date" value={editDraft.applied_at} onChange={(e) => setEditDraft({ ...editDraft, applied_at: e.target.value })} className="field-input mt-0.5 py-1 text-xs" aria-label="Applied date" />
+                          </label>
+                          <label className="block text-xs font-semibold text-[var(--color-muted)]">
+                            Format used
+                            <select value={editDraft.formatId} onChange={(e) => setEditDraft({ ...editDraft, formatId: e.target.value })} className="field-input mt-0.5 py-1 text-xs" aria-label="Format used">
+                              <option value="">No specific format</option>
+                              {formats.map((f) => (
+                                <option key={f.id} value={f.id}>{f.name}{f.ats_safe ? " · ATS-safe" : ""}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block text-xs font-semibold text-[var(--color-muted)]">
+                            Fit at apply % (optional)
+                            <input type="number" min={0} max={100} value={editDraft.coverage} onChange={(e) => setEditDraft({ ...editDraft, coverage: e.target.value })} className="field-input mt-0.5 py-1 text-xs" aria-label="Fit at apply percent" />
+                          </label>
+                          <label className="block text-xs font-semibold text-[var(--color-muted)]">
+                            Job post
+                            <textarea value={editDraft.job_description} onChange={(e) => setEditDraft({ ...editDraft, job_description: e.target.value })} rows={3} className="field-input mt-0.5 py-1 text-xs" aria-label="Job post" placeholder="Paste the job post for this application…" />
+                          </label>
+                          <div className="flex gap-2">
+                            <button type="button" onClick={() => saveEdit(card.id)} className="btn-primary min-h-[44px] px-3 py-1 text-xs">Save changes</button>
+                            <button type="button" onClick={() => setEditingId(null)} className="btn-secondary min-h-[44px] px-3 py-1 text-xs">Cancel</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="truncate font-bold">{card.company || "Untitled company"}</p>
+                          {card.role ? <p className="truncate text-xs text-[var(--color-muted)]">{card.role} · {card.applied_at}</p> : <p className="text-xs tabular-nums text-[var(--color-muted)]">{card.applied_at}</p>}
+                          {card.coverage !== null && card.coverage !== undefined ? (
+                            <p className="chip mt-1.5 inline-block font-bold tabular-nums" style={{ background: "var(--color-pine)", color: "#fff" }}>
+                              {card.coverage}% fit at apply
+                            </p>
+                          ) : null}
+                          {card.job_description?.trim() ? (
+                            <p className="chip mt-1.5 inline-block border border-[var(--color-line)] bg-white text-[11px] font-bold">JD saved</p>
+                          ) : null}
+                          <div className="mt-1.5 flex flex-wrap gap-2">
+                            <button type="button" onClick={() => startEdit(card)} className="min-h-[44px] text-xs font-semibold text-[var(--color-pine-deep)] underline underline-offset-2">Edit card</button>
+                            {card.job_description?.trim() ? (
+                              <>
+                                <button type="button" onClick={() => handoff(card, "jobs")} className="min-h-[44px] text-xs font-semibold text-[var(--color-pine-deep)] underline underline-offset-2">Score in Jobs</button>
+                                <button type="button" onClick={() => handoff(card, "interview")} className="min-h-[44px] text-xs font-semibold text-[var(--color-pine-deep)] underline underline-offset-2">Prepare in Interview</button>
+                              </>
+                            ) : null}
+                          </div>
+                        </>
+                      )}
                       {openNote === card.id ? (
-                        <textarea
-                          ref={(node) => {
-                            if (node && node !== noteRef.current) {
-                              noteRef.current = node;
-                              node.focus();
-                            }
-                          }}
-                          aria-label={`Note for application at ${card.company || "untitled company"}`}
-                          defaultValue={card.notes}
-                          onBlur={(e) => {
-                            saveNote(card.id, e.target.value);
-                            setOpenNote(null);
-                          }}
-                          rows={3}
-                          placeholder="Next step, contact, follow-up date…"
-                          className="field-input mt-2"
-                        />
+                        <div className="mt-2">
+                          <textarea
+                            ref={(node) => {
+                              if (node && node !== noteRef.current) {
+                                noteRef.current = node;
+                                node.focus();
+                              }
+                            }}
+                            aria-label={`Note for application at ${card.company || "untitled company"}`}
+                            defaultValue={card.notes}
+                            onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setOpenNote(null); } }}
+                            rows={3}
+                            placeholder="Next step, contact, follow-up date…"
+                            className="field-input"
+                          />
+                          <div className="mt-1.5 flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => { saveNote(card.id, noteRef.current?.value ?? card.notes); setOpenNote(null); }}
+                              className="btn-primary min-h-[44px] px-3 py-1 text-xs"
+                            >
+                              Save note
+                            </button>
+                            <button type="button" onClick={() => setOpenNote(null)} className="btn-secondary min-h-[44px] px-3 py-1 text-xs">Cancel</button>
+                          </div>
+                        </div>
                       ) : (
                         <button onClick={() => setOpenNote(card.id)} className="mt-1.5 block w-full truncate text-left text-xs text-[var(--color-muted)] underline-offset-2 hover:underline">
                           {card.notes || "+ Add a note"}
@@ -250,7 +393,7 @@ export default function TrackerPage() {
                             ))}
                           </select>
                         </label>
-                        <button onClick={() => remove(card.id)} aria-label={`Remove application at ${card.company || "untitled company"}`} className="mt-4 shrink-0 px-1 text-[11px] text-[var(--color-ember-deep)] underline underline-offset-2">
+                        <button onClick={() => remove(card.id)} aria-label={`Remove application at ${card.company || "untitled company"}`} className="mt-4 min-h-[44px] shrink-0 px-2 text-[11px] text-[var(--color-ember-deep)] underline underline-offset-2">
                           <Icon name="close" />
                         </button>
                       </div>

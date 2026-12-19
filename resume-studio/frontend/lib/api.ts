@@ -54,7 +54,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const alive = await tokenAlive();
     if (alive === false) {
       setToken("");
-      window.location.replace(`${window.location.origin}/login?next=${encodeURIComponent(window.location.pathname)}`);
+      window.location.replace(`${window.location.origin}/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
     } else if (alive === true) {
       response = await doFetch();
     }
@@ -63,12 +63,40 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return parseResponse<T>(response);
 }
 
+/** Error detail may be a string, a FastAPI validation array, or an object.
+ * Flatten to readable text so users never see "[object Object]". */
+function detailText(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail.map((item) => {
+      if (typeof item === "string") return item;
+      if (item && typeof item === "object") {
+        const rec = item as { msg?: unknown; message?: unknown; loc?: unknown };
+        const msg = typeof rec.msg === "string" ? rec.msg : typeof rec.message === "string" ? rec.message : null;
+        if (msg) {
+          const loc = Array.isArray(rec.loc) ? rec.loc.filter((p) => typeof p === "string" || typeof p === "number").join(".") : "";
+          return loc ? `${loc}: ${msg}` : msg;
+        }
+      }
+      return "";
+    }).filter(Boolean);
+    return parts.join(" · ");
+  }
+  if (detail && typeof detail === "object") {
+    const rec = detail as { message?: unknown; msg?: unknown };
+    if (typeof rec.message === "string") return rec.message;
+    if (typeof rec.msg === "string") return rec.msg;
+  }
+  return "";
+}
+
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let detail = `Request failed (${response.status})`;
     try {
       const payload = await response.json();
-      if (payload?.detail) detail = String(payload.detail);
+      const text = payload?.detail !== undefined ? detailText(payload.detail) : "";
+      if (text) detail = text;
     } catch {
       /* keep default */
     }
@@ -146,15 +174,15 @@ export const api = {
     request<{ companies: { key: string; label: string }[] }>("/backend/companies", { method: "GET", headers: { ...authHeaders() } }),
   pageSizes: () =>
     request<{ page_sizes: PageSizeInfo[] }>("/backend/page-sizes", { method: "GET", headers: { ...authHeaders() } }),
-  render: (resume: Resume, format_id: string, theme_id: string, target_pages?: number | null, job_description = "", recipe?: FormatRecipe | null, page_size = "A4", hidden_sections: string[] = []) =>
+  render: (resume: Resume, format_id: string, theme_id: string, target_pages?: number | null, job_description = "", recipe?: FormatRecipe | null, page_size = "A4", hidden_sections: string[] = [], section_order: string[] = []) =>
     request<RenderResponse>(
       "/backend/render",
-      json({ resume, format_id, theme_id, target_pages: target_pages ?? null, job_description, recipe: recipe ?? null, page_size, hidden_sections }),
+      json({ resume, format_id, theme_id, target_pages: target_pages ?? null, job_description, recipe: recipe ?? null, page_size, hidden_sections, section_order }),
     ),
-  exportDocx: async (resume: Resume, format_id: string, theme_id: string, target_pages?: number | null, job_description = "", recipe?: FormatRecipe | null, page_size = "A4", hidden_sections: string[] = []) => {
+  exportDocx: async (resume: Resume, format_id: string, theme_id: string, target_pages?: number | null, job_description = "", recipe?: FormatRecipe | null, page_size = "A4", hidden_sections: string[] = [], section_order: string[] = []) => {
     const blob = (await request<Blob>(
       "/backend/export-docx",
-      json({ resume, format_id, theme_id, target_pages: target_pages ?? null, job_description, recipe: recipe ?? null, page_size, hidden_sections }),
+      json({ resume, format_id, theme_id, target_pages: target_pages ?? null, job_description, recipe: recipe ?? null, page_size, hidden_sections, section_order }),
     )) as unknown as Blob;
     return blob;
   },
@@ -218,7 +246,7 @@ export const api = {
         "/backend/quality/interview-readiness", json({ resume })),
   },
   outcomes: {
-    log: (body: { kind: string; company?: string; role?: string; format_id?: string; detail?: string }) =>
+    log: (body: { kind: string; company?: string; role?: string; format_id?: string; detail?: string; application_id?: string }) =>
       request<{ ok: boolean; kind: string }>("/backend/outcomes", json(body)),
     summary: () =>
       request<{ by_kind: Record<string, number>; by_format: Record<string, { applications: number; wins: number }>; win_rate_by_format: Record<string, number>; recent: Array<{ kind: string; key: string; detail: string; created_at: number }> }>(
@@ -255,6 +283,11 @@ export const api = {
       method: "POST",
       headers: { ...authHeaders() },
     }),
+  deleteCustomFormat: (format_id: string) =>
+    request<{ ok: boolean }>(`/backend/formats/custom/${format_id}`, {
+      method: "DELETE",
+      headers: { ...authHeaders() },
+    }),
   parserView: (resume: Resume) =>
     request<ParserViewResponse>("/backend/ats/parser-view", json({ resume, job_description: "" })),
   assist: (body: { resume: Resume; job_description?: string; task?: string; selection?: string; provider?: string; company?: string; role?: string }) =>
@@ -270,12 +303,16 @@ export const api = {
     request<{ patterns: AcceptedPattern[] }>("/backend/patterns/match", json({ job_description, limit, resume_skills })),
   patternsAnalyze: (resume: Resume, job_description = "", limit = 3) =>
     request<{ patterns: AcceptedPattern[] }>("/backend/patterns/analyze", json({ resume, job_description, limit })),
-  share: (resume: Resume, format_id: string, theme_id: string, password = "") =>
-    request<{ token: string; path: string; views: number }>("/backend/share", json({ resume, format_id, theme_id, password })),
-  sharedGet: (token: string) =>
-    request<{ resume: Resume; format_id: string; theme_id: string; views: number }>(`/backend/share/${token}`),
-  exportMarkdown: (resume: Resume) =>
-    request<{ markdown: string }>("/backend/export-markdown", json({ resume })),
+  share: (resume: Resume, format_id: string, theme_id: string, password = "", options?: { hidden_sections?: string[]; section_order?: string[]; page_size?: string; target_pages?: number | null }) =>
+    request<{ token: string; path: string; views: number }>("/backend/share", json({ resume, format_id, theme_id, password, ...(options ?? {}) })),
+  sharedGet: (token: string, password = "") =>
+    request<{ resume: Resume; format_id: string; theme_id: string; views: number; html: string; protected: boolean }>(`/backend/share/${token}${password ? `?password=${encodeURIComponent(password)}` : ""}`),
+  sharedUnlock: (token: string, password: string) =>
+    request<{ resume: Resume; format_id: string; theme_id: string; views: number; html: string; protected: boolean }>(`/backend/share/${token}/unlock`, json({ password })),
+  deleteShare: (token: string) =>
+    request<{ ok: boolean }>(`/backend/share/${token}`, { method: "DELETE", headers: { ...authHeaders() } }),
+  exportMarkdown: (resume: Resume, hiddenSections: string[] = [], sectionOrder: string[] = []) =>
+    request<{ markdown: string }>("/backend/export-markdown", json({ resume, hidden_sections: hiddenSections, section_order: sectionOrder })),
   aiReview: (resume: Resume, job_description: string, company = "", role = "") => {
     const provider = typeof window === "undefined" ? "auto" : selectedAIProvider();
     return request<AIReview>(
@@ -310,7 +347,7 @@ export const api = {
     publish: (body: {
       company: string; role: string; job_description?: string; outcome?: string;
       story: string; changes: string[]; tips?: string[];
-      resume?: Resume | Record<string, unknown>; format_id?: string; theme_id?: string;
+      resume?: Resume | Record<string, unknown>; format_id?: string; theme_id?: string; include_jd?: boolean;
     }) => request<CommunityPost>("/backend/community", json(body)),
     remove: (id: string) =>
       request<{ ok: boolean }>(`/backend/community/${id}`, {
@@ -413,6 +450,8 @@ export const api = {
       request<{ ok: boolean }>("/backend/auth/password", json({ current_password, new_password })),
     changeName: (name: string) =>
       request<{ name: string }>("/backend/auth/name", json({ name })),
+    deleteAccount: (password: string) =>
+      request<{ ok: boolean }>("/backend/auth/me", { ...json({ password }), method: "DELETE" }),
   },
   profile: {
     get: () =>
@@ -425,7 +464,7 @@ export const api = {
       request<ServerDoc[]>("/backend/library", { method: "GET", headers: { ...authHeaders() } }),
     get: (id: string) =>
       request<ServerDoc>(`/backend/library/${id}`, { method: "GET", headers: { ...authHeaders() } }),
-    create: (doc: { name: string; company: string; role: string; job_description: string; resume: Resume }) =>
+    create: (doc: { name: string; company: string; role: string; job_description: string; resume: Resume; format_id?: string; theme_id?: string }) =>
       request<ServerDoc>("/backend/library", json(doc)),
     update: (id: string, patch: { name?: string; company?: string; role?: string; job_description?: string; resume?: Resume }) =>
       request<ServerDoc>(`/backend/library/${id}`, {

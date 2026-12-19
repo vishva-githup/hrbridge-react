@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, loadLocal, type AnswerCheckResponse, type CompanyQuestion, type CompanyQuestionsResponse } from "@/lib/api";
 import { AuthGateFallback, useRequireAuth } from "@/components/RequireAuth";
@@ -29,6 +29,9 @@ export default function InterviewPage() {
   const [result, setResult] = useState<CompanyQuestionsResponse | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [checks, setChecks] = useState<Record<string, AnswerCheckResponse>>({});
+  const [checkErrors, setCheckErrors] = useState<Record<string, string>>({});
+  const [localResumeName, setLocalResumeName] = useState("");
+  const [suggestionsFailed, setSuggestionsFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +39,9 @@ export default function InterviewPage() {
   const [cachedRoles, setCachedRoles] = useState<string[]>([]);
   const [catalogRoles, setCatalogRoles] = useState<string[]>([]);
   const [knownCompanies, setKnownCompanies] = useState<string[]>([]);
+  // Monotonic search id: a slow earlier search/check must never write its
+  // results into a newer target's question cards (ids repeat as q1, q2…).
+  const findReqRef = useRef(0);
 
   // Dropdowns from the question cache: companies and roles people
   // actually asked about, plus the known-company playbook list.
@@ -47,11 +53,11 @@ export default function InterviewPage() {
       setCachedCompanies(r.companies);
       setCachedRoles(r.roles);
       setCatalogRoles(r.catalog_roles ?? []);
-    }).catch(() => undefined);
+    }).catch(() => active && setSuggestionsFailed(true));
     void api.companies().then((r) => {
       if (!active) return;
       setKnownCompanies(r.companies.map((c) => c.label));
-    }).catch(() => undefined);
+    }).catch(() => active && setSuggestionsFailed(true));
     return () => {
       active = false;
     };
@@ -66,14 +72,29 @@ export default function InterviewPage() {
       setCompany((value) => value || local.company || "");
       setRole((value) => value || local.role || "");
       setJd((value) => value || local.jd || "");
+      setLocalResumeName(local.resume?.name?.replace(/<[^>]*>/g, "").trim() || "");
     });
     return () => cancelAnimationFrame(id);
   }, [authed]);
 
   const find = async () => {
+    // Guard inside the action itself: ComboBox Enter calls find() directly,
+    // bypassing the button's disabled state.
+    if (busy) return;
+    if (!company.trim() && !role.trim()) {
+      setError("Type a company or a role first, then press Find questions.");
+      return;
+    }
+    const reqId = ++findReqRef.current;
     setBusy(true);
     setError(null);
+    // A new search owns the page: previous target's questions, answers,
+    // and reports are cleared up front, never left under new inputs.
+    setResult(null);
+    setAnswers({});
     setChecks({});
+    setCheckErrors({});
+    setChecking(null);
     try {
       const local = loadLocal();
       const response = await api.interview.companyQuestions({
@@ -82,19 +103,23 @@ export default function InterviewPage() {
         job_description: jd.trim(),
         resume: local?.resume ?? null,
       });
+      if (reqId !== findReqRef.current) return;
       setResult(response);
     } catch (err) {
+      if (reqId !== findReqRef.current) return;
       setError(err instanceof Error ? err.message : "Could not fetch questions");
     } finally {
-      setBusy(false);
+      if (reqId === findReqRef.current) setBusy(false);
     }
   };
 
   const check = async (question: CompanyQuestion) => {
     const answer = answers[question.id] ?? "";
-    if (!answer.trim()) return;
+    if (!answer.trim() || checking) return;
+    const reqId = findReqRef.current;
     setChecking(question.id);
     setError(null);
+    setCheckErrors((prev) => ({ ...prev, [question.id]: "" }));
     try {
       const local = loadLocal();
       const response = await api.interview.checkAnswer({
@@ -105,11 +130,13 @@ export default function InterviewPage() {
         role: role.trim(),
         resume: local?.resume ?? null,
       });
+      if (reqId !== findReqRef.current) return;
       setChecks((previous) => ({ ...previous, [question.id]: response }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not check the answer");
+      if (reqId !== findReqRef.current) return;
+      setCheckErrors((prev) => ({ ...prev, [question.id]: err instanceof Error ? err.message : "Could not check the answer" }));
     } finally {
-      setChecking(null);
+      if (reqId === findReqRef.current) setChecking(null);
     }
   };
 
@@ -130,7 +157,7 @@ export default function InterviewPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           <ComboBox
             id="interview-company"
-            label="Company *"
+            label="Company"
             value={company}
             onChange={setCompany}
             options={Array.from(new Set([...cachedCompanies, ...knownCompanies]))}
@@ -162,7 +189,9 @@ export default function InterviewPage() {
             {busy ? "Reading public pages…" : "Find questions"}
           </button>
           <p className="text-xs text-[var(--color-muted)]">
-            Takes about 15 seconds the first time. Answers are cached for a week.
+            Takes about 15 seconds the first time. Answers are cached for a week. Type a company, a role, or both.
+            {localResumeName ? <> Using your in-progress resume <strong className="text-[var(--color-ink)]">{localResumeName}</strong> to personalise questions and checks.</> : null}
+            {suggestionsFailed ? " Company/role suggestions are unavailable right now; typing still works." : null}
           </p>
         </div>
         {error ? <p role="alert" className="text-sm text-[var(--color-ember-deep)]">{error}</p> : null}
@@ -172,6 +201,7 @@ export default function InterviewPage() {
         <section className="space-y-3" aria-label="Questions">
           <div className="card flex flex-wrap items-center gap-3 p-4">
             <p className="min-w-0 flex-1 text-sm">
+              Questions for <strong>{result.company || company || "this company"}{result.role ? ` · ${result.role}` : ""}</strong>:{" "}
               <strong>{result.web_count}</strong> question{result.web_count === 1 ? "" : "s"} read from public pages
               {result.pattern_count > 0 ? <> and <strong>{result.pattern_count}</strong> standard for this role</> : null}.
             </p>
@@ -193,6 +223,12 @@ export default function InterviewPage() {
               </details>
             ) : null}
           </div>
+
+          {questions.length === 0 ? (
+            <div className="card p-5 text-sm text-[var(--color-muted)]">
+              No questions came back for that company and role yet. Try the full company name (spelling as people search it), or search by role alone for the standard set.
+            </div>
+          ) : null}
 
           {questions.map((question) => {
             const report = checks[question.id];
@@ -230,7 +266,12 @@ export default function InterviewPage() {
                     <span className="text-xs font-semibold text-[var(--color-muted)]">Your answer (type it as you would say it)</span>
                     <textarea
                       value={answers[question.id] ?? ""}
-                      onChange={(e) => setAnswers((previous) => ({ ...previous, [question.id]: e.target.value }))}
+                      onChange={(e) => {
+                        setAnswers((previous) => ({ ...previous, [question.id]: e.target.value }));
+                        // Editing after a check makes that report stale.
+                        setChecks((previous) => { if (!(question.id in previous)) return previous; const next = { ...previous }; delete next[question.id]; return next; });
+                        setCheckErrors((previous) => ({ ...previous, [question.id]: "" }));
+                      }}
                       rows={4}
                       placeholder="Situation → what you owned → what you did → the number it moved."
                       className="field-input mt-1"
@@ -238,11 +279,14 @@ export default function InterviewPage() {
                   </label>
                   <button
                     onClick={() => void check(question)}
-                    disabled={checking === question.id || !(answers[question.id] ?? "").trim()}
+                    disabled={checking !== null || !(answers[question.id] ?? "").trim()}
                     className="btn-secondary mt-2 px-4 py-2 text-sm"
                   >
                     {checking === question.id ? "Checking…" : "Check my answer"}
                   </button>
+                  {checkErrors[question.id] ? (
+                    <p role="alert" className="mt-2 text-sm text-[var(--color-ember-deep)]">{checkErrors[question.id]}</p>
+                  ) : null}
                 </div>
 
                 {report ? (

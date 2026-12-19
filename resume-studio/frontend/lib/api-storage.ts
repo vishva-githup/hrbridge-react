@@ -1,9 +1,60 @@
 import { hasResumeContent, isSampleResume, resumeFingerprint } from "./sample";
 
 import { blankAISettings, normalizeResume, nowIso } from "./api-models";
-import type { AISettings, FieldMemory, FlowProgress, LibraryDoc, MemoryKind, Milestone, Resume, ResumeVersion, TrackerItem } from "./api-types";
+import type { AISettings, DesignMetadata, FieldMemory, FlowProgress, LibraryDoc, MemoryKind, Milestone, Resume, ResumeVersion, TrackerItem } from "./api-types";
 
 const MILESTONES_KEY = "hrbridge.milestones.v2";
+const VERSIONS_KEY = "resume-builder.versions";
+const TRACKER_KEY = "resume-builder.tracker";
+const RESUME_KEY = "resume-builder.resume";
+const JD_KEY = "resume-builder.jd";
+const COMPANY_KEY = "resume-builder.company";
+const ROLE_KEY = "resume-builder.role";
+const SAVED_AT_KEY = "resume-builder.saved_at";
+const FORMAT_CHOICE_KEY = "resume-builder.format";
+const AI_KEY = "hrbridge.ai_settings";
+const LIB_KEY = "hrbridge.library";
+const TOKEN_KEY = "hrbridge.auth_token";
+const MEMORY_KEY = "hrbridge.field_memory";
+const EDITOR_UI_KEY = "hrbridge.editor_ui";
+const EDITOR_LIBRARY_ID_KEY = "hrbridge.editor_library_id";
+const EDITOR_ORDER_KEY = "hrbridge.editor_order";
+const EDITOR_BLUEPRINT_KEY = "hrbridge.editor_blueprint";
+const WORKSPACE_OWNER_KEY = "hrbridge.workspace_owner.v1";
+const LEGACY_OWNER_KEY = "hrbridge.workspace_legacy_owner.v1";
+const WORKSPACE_EVENT = "hrbridge:workspace-changed";
+
+/** These keys predate account namespacing. They remain as mirrors for the
+ * active account because the editor reads some of them directly. Canonical
+ * data lives under hrbridge.user.<id>.* and is never read for another user. */
+const WORKSPACE_KEYS = [
+  MILESTONES_KEY,
+  VERSIONS_KEY,
+  TRACKER_KEY,
+  RESUME_KEY,
+  JD_KEY,
+  COMPANY_KEY,
+  ROLE_KEY,
+  SAVED_AT_KEY,
+  FORMAT_CHOICE_KEY,
+  AI_KEY,
+  LIB_KEY,
+  MEMORY_KEY,
+  EDITOR_UI_KEY,
+  EDITOR_LIBRARY_ID_KEY,
+  EDITOR_ORDER_KEY,
+  EDITOR_BLUEPRINT_KEY,
+] as const;
+
+const EDITOR_MIRROR_KEYS = [EDITOR_UI_KEY, EDITOR_LIBRARY_ID_KEY, EDITOR_ORDER_KEY, EDITOR_BLUEPRINT_KEY] as const;
+const WORKING_KEYS = [RESUME_KEY, JD_KEY, COMPANY_KEY, ROLE_KEY, SAVED_AT_KEY] as const;
+
+export interface StorageWriteResult {
+  ok: boolean;
+  error?: string;
+}
+
+export type EditorUiPreferences = DesignMetadata;
 
 interface MilestoneMark {
   at: number;
@@ -19,6 +70,155 @@ const MEMORY_CAPS: Record<MemoryKind, number> = {
   location: 30,
 };
 
+function storage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function ownerId(): string {
+  try {
+    return storage()?.getItem(WORKSPACE_OWNER_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function legacyOwnerId(): string {
+  try {
+    return storage()?.getItem(LEGACY_OWNER_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function scopedKey(owner: string, base: string): string {
+  return `hrbridge.user.${encodeURIComponent(owner)}.${base}`;
+}
+
+function readWorkspaceKey(base: string): string | null {
+  const store = storage();
+  if (!store) return null;
+  const owner = ownerId();
+  if (owner) return store.getItem(scopedKey(owner, base));
+  // Once legacy data has an owner, an unbound read must not expose it to a
+  // signed-out visitor or a different account waiting for auth to settle.
+  if (legacyOwnerId()) return null;
+  return store.getItem(base);
+}
+
+function writeWorkspaceKey(base: string, value: string): void {
+  const store = storage();
+  if (!store) throw new Error("Browser storage is unavailable.");
+  const owner = ownerId();
+  if (owner) store.setItem(scopedKey(owner, base), value);
+  else if (legacyOwnerId()) throw new Error("No account workspace is active. Sign in again before saving.");
+  // Compatibility mirror for older surfaces and the untouched editor.
+  store.setItem(base, value);
+}
+
+function removeWorkspaceKey(base: string): void {
+  const store = storage();
+  if (!store) return;
+  const owner = ownerId();
+  if (owner) store.removeItem(scopedKey(owner, base));
+  store.removeItem(base);
+}
+
+function failure(err: unknown, fallback: string): StorageWriteResult {
+  return { ok: false, error: err instanceof Error && err.message ? err.message : fallback };
+}
+
+function announceWorkspaceChange(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(WORKSPACE_EVENT));
+}
+
+function clearUnscopedWorkspace(): void {
+  const store = storage();
+  if (!store) return;
+  WORKSPACE_KEYS.forEach((key) => store.removeItem(key));
+}
+
+/** Capture preferences which the editor still writes to legacy keys itself. */
+function captureEditorMirrors(owner: string): void {
+  const store = storage();
+  if (!store || !owner) return;
+  EDITOR_MIRROR_KEYS.forEach((key) => {
+    const value = store.getItem(key);
+    if (value === null) store.removeItem(scopedKey(owner, key));
+    else store.setItem(scopedKey(owner, key), value);
+  });
+}
+
+/**
+ * Bind the browser workspace to the authenticated user. The first account to
+ * use an old, unscoped workspace claims it once and is recorded as its legacy
+ * owner. Later accounts start from their own namespace (or an empty one),
+ * never from that legacy data. Existing namespaced work is not overwritten.
+ */
+export function bindWorkspaceToUser(userId: string): StorageWriteResult {
+  const owner = userId.trim();
+  if (!owner) return { ok: false, error: "Cannot bind a workspace without an account id." };
+  const store = storage();
+  if (!store) return { ok: false, error: "Browser storage is unavailable." };
+  try {
+    const previous = ownerId();
+    if (previous === owner) {
+      captureEditorMirrors(owner);
+      return { ok: true };
+    }
+    if (previous) captureEditorMirrors(previous);
+
+    const legacyOwner = legacyOwnerId();
+    const hasLegacy = !previous && WORKSPACE_KEYS.some((key) => store.getItem(key) !== null);
+    if (hasLegacy && (!legacyOwner || legacyOwner === owner)) {
+      if (!legacyOwner) store.setItem(LEGACY_OWNER_KEY, owner);
+      WORKSPACE_KEYS.forEach((key) => {
+        const legacy = store.getItem(key);
+        const scoped = scopedKey(owner, key);
+        // Migration is additive: an existing account namespace always wins.
+        if (legacy !== null && store.getItem(scoped) === null) store.setItem(scoped, legacy);
+      });
+    }
+
+    // Remove every active mirror before restoring this account. In particular,
+    // a new account with no device data gets an empty workspace, not the last
+    // account's draft/library/tracker.
+    clearUnscopedWorkspace();
+    WORKSPACE_KEYS.forEach((key) => {
+      const value = store.getItem(scopedKey(owner, key));
+      if (value !== null) store.setItem(key, value);
+    });
+    store.setItem(WORKSPACE_OWNER_KEY, owner);
+    announceWorkspaceChange();
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "Could not bind this browser workspace to your account.");
+  }
+}
+
+/** Hide the active account's legacy mirrors on signout/token replacement.
+ * Namespaced work is retained and returns when that same account signs in. */
+export function hideActiveWorkspace(): StorageWriteResult {
+  const store = storage();
+  if (!store) return { ok: true };
+  const owner = ownerId();
+  if (!owner) return { ok: true };
+  try {
+    captureEditorMirrors(owner);
+    clearUnscopedWorkspace();
+    store.removeItem(WORKSPACE_OWNER_KEY);
+    announceWorkspaceChange();
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "The local workspace could not be hidden safely.");
+  }
+}
+
 function pushUnique(list: string[], value: string, cap: number): string[] {
   const clean = value.trim();
   if (!clean) return list;
@@ -31,17 +231,16 @@ export function getMemory(kind: MemoryKind): string[] {
   return loadMemory()[kind];
 }
 
-/** Remember one typed value so its field offers it as a dropdown option next time. */
 export function signedIn(): boolean {
   return getToken().length > 10;
 }
 
 export function markMilestone(kind: Milestone, fp: string): void {
   try {
-    const raw = window.localStorage.getItem(MILESTONES_KEY);
+    const raw = readWorkspaceKey(MILESTONES_KEY);
     const parsed = raw ? (JSON.parse(raw) as Record<string, MilestoneMark>) : {};
     parsed[kind] = { at: Date.now(), fp };
-    window.localStorage.setItem(MILESTONES_KEY, JSON.stringify(parsed));
+    writeWorkspaceKey(MILESTONES_KEY, JSON.stringify(parsed));
   } catch {
     /* storage unavailable — progress simply stays unmarked */
   }
@@ -54,7 +253,7 @@ export function flowProgress(): FlowProgress {
     const resume = stored?.resume;
     if (!resume || !hasResumeContent(resume) || isSampleResume(resume)) return empty;
     const fp = resumeFingerprint(resume);
-    const raw = window.localStorage.getItem(MILESTONES_KEY);
+    const raw = readWorkspaceKey(MILESTONES_KEY);
     const parsed = raw ? (JSON.parse(raw) as Record<string, MilestoneMark>) : {};
     const hit = (kind: Milestone) => {
       const mark = parsed[kind];
@@ -79,13 +278,9 @@ export function furthestStage(): number {
   return 0;
 }
 
-/** Fill gaps so resumes parsed before new fields existed still edit cleanly. */
-const VERSIONS_KEY = "resume-builder.versions";
-const TRACKER_KEY = "resume-builder.tracker";
-
 export function listTracker(): TrackerItem[] {
   try {
-    const raw = localStorage.getItem(TRACKER_KEY);
+    const raw = readWorkspaceKey(TRACKER_KEY);
     const parsed = raw ? (JSON.parse(raw) as TrackerItem[]) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -93,17 +288,18 @@ export function listTracker(): TrackerItem[] {
   }
 }
 
-export function saveTracker(items: TrackerItem[]) {
+export function saveTracker(items: TrackerItem[]): StorageWriteResult {
   try {
-    localStorage.setItem(TRACKER_KEY, JSON.stringify(items.slice(0, 100)));
-  } catch {
-    /* private mode */
+    writeWorkspaceKey(TRACKER_KEY, JSON.stringify(items.slice(0, 100)));
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "Tracker changes could not be saved in this browser.");
   }
 }
 
 export function listVersions(): ResumeVersion[] {
   try {
-    const raw = localStorage.getItem(VERSIONS_KEY);
+    const raw = readWorkspaceKey(VERSIONS_KEY);
     const parsed = raw ? (JSON.parse(raw) as ResumeVersion[]) : [];
     return Array.isArray(parsed) ? parsed.slice(0, 20) : [];
   } catch {
@@ -120,28 +316,17 @@ export function snapshotVersion(resume: Resume, label: string): ResumeVersion[] 
   };
   try {
     const next = [entry, ...listVersions()].slice(0, 20);
-    localStorage.setItem(VERSIONS_KEY, JSON.stringify(next));
+    writeWorkspaceKey(VERSIONS_KEY, JSON.stringify(next));
     return next;
   } catch {
     return [entry];
   }
 }
 
-const RESUME_KEY = "resume-builder.resume";
-const JD_KEY = "resume-builder.jd";
-const COMPANY_KEY = "resume-builder.company";
-const ROLE_KEY = "resume-builder.role";
-const SAVED_AT_KEY = "resume-builder.saved_at";
-const FORMAT_CHOICE_KEY = "resume-builder.format";
-const AI_KEY = "hrbridge.ai_settings";
-const LIB_KEY = "hrbridge.library";
-const TOKEN_KEY = "hrbridge.auth_token";
-const MEMORY_KEY = "hrbridge.field_memory";
-
 export function loadMemory(): FieldMemory {
   const blank: FieldMemory = { title: [], company: [], skill: [], school: [], degree: [], location: [] };
   try {
-    const raw = localStorage.getItem(MEMORY_KEY);
+    const raw = readWorkspaceKey(MEMORY_KEY);
     if (!raw) return blank;
     const parsed = JSON.parse(raw) as Partial<Record<MemoryKind, unknown>>;
     const next = { ...blank };
@@ -172,7 +357,7 @@ export function rememberResume(resume: Resume): FieldMemory {
       if (edu.degree.trim()) memory.degree = pushUnique(memory.degree, edu.degree, MEMORY_CAPS.degree);
     });
     if (resume.location.trim()) memory.location = pushUnique(memory.location, resume.location, MEMORY_CAPS.location);
-    localStorage.setItem(MEMORY_KEY, JSON.stringify(memory));
+    writeWorkspaceKey(MEMORY_KEY, JSON.stringify(memory));
     return memory;
   } catch {
     return loadMemory();
@@ -183,7 +368,7 @@ export function rememberValue(kind: MemoryKind, value: string): void {
   try {
     const memory = loadMemory();
     memory[kind] = pushUnique(memory[kind], value, MEMORY_CAPS[kind]);
-    localStorage.setItem(MEMORY_KEY, JSON.stringify(memory));
+    writeWorkspaceKey(MEMORY_KEY, JSON.stringify(memory));
   } catch {
     /* private mode */
   }
@@ -191,7 +376,7 @@ export function rememberValue(kind: MemoryKind, value: string): void {
 
 export function clearMemory(): void {
   try {
-    localStorage.removeItem(MEMORY_KEY);
+    removeWorkspaceKey(MEMORY_KEY);
   } catch {
     /* private mode */
   }
@@ -199,24 +384,31 @@ export function clearMemory(): void {
 
 export function getToken(): string {
   try {
-    return localStorage.getItem(TOKEN_KEY) ?? "";
+    return storage()?.getItem(TOKEN_KEY) ?? "";
   } catch {
     return "";
   }
 }
 
-export function setToken(token: string) {
+/** Returns false when storage is blocked. Changing or clearing a session also
+ * hides the previous active mirrors; canonical per-user work is never deleted. */
+export function setToken(token: string): boolean {
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    const store = storage();
+    if (!store) return false;
+    const previousToken = store.getItem(TOKEN_KEY) ?? "";
+    if (!token || (previousToken !== token && ownerId())) hideActiveWorkspace();
+    if (token) store.setItem(TOKEN_KEY, token);
+    else store.removeItem(TOKEN_KEY);
+    return true;
   } catch {
-    /* private mode */
+    return false;
   }
 }
 
 export function loadAISettings(): AISettings {
   try {
-    const raw = localStorage.getItem(AI_KEY);
+    const raw = readWorkspaceKey(AI_KEY);
     if (!raw) return blankAISettings();
     const parsed = JSON.parse(raw) as Partial<AISettings> & { api_key?: string; base_url?: string };
     return { provider: parsed.provider ?? "none", model: parsed.model ?? "" };
@@ -233,7 +425,7 @@ export function loadAISettings(): AISettings {
  * always honoured. */
 export function selectedAIProvider(): string {
   try {
-    const raw = localStorage.getItem(AI_KEY);
+    const raw = readWorkspaceKey(AI_KEY);
     if (!raw) return "auto";
     const parsed = JSON.parse(raw) as Partial<AISettings>;
     return parsed.provider ?? "auto";
@@ -242,17 +434,18 @@ export function selectedAIProvider(): string {
   }
 }
 
-export function saveAISettings(s: AISettings) {
+export function saveAISettings(s: AISettings): StorageWriteResult {
   try {
-    localStorage.setItem(AI_KEY, JSON.stringify({ provider: s.provider, model: s.model ?? "" }));
-  } catch {
-    /* private mode */
+    writeWorkspaceKey(AI_KEY, JSON.stringify({ provider: s.provider, model: s.model ?? "" }));
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "AI settings could not be saved in this browser.");
   }
 }
 
 export function listLibrary(): LibraryDoc[] {
   try {
-    const raw = localStorage.getItem(LIB_KEY);
+    const raw = readWorkspaceKey(LIB_KEY);
     const parsed = raw ? (JSON.parse(raw) as LibraryDoc[]) : [];
     return Array.isArray(parsed) ? parsed.slice(0, 50) : [];
   } catch {
@@ -260,92 +453,158 @@ export function listLibrary(): LibraryDoc[] {
   }
 }
 
+/** Save without silently evicting the oldest resume. At capacity a new id
+ * fails explicitly; updating an existing id remains safe. Storage failures
+ * throw so callers cannot show a false "Saved" state. */
 export function saveToLibrary(doc: LibraryDoc): LibraryDoc[] {
+  const current = listLibrary();
+  const isNew = !current.some((d) => d.id === doc.id);
+  if (isNew && current.length >= 50) {
+    throw new Error("This device library is full (50 resumes). Delete a device copy or save to your account instead. No resumes were removed.");
+  }
+  const next = [doc, ...current.filter((d) => d.id !== doc.id)];
   try {
-    const next = [doc, ...listLibrary().filter((d) => d.id !== doc.id)].slice(0, 50);
-    localStorage.setItem(LIB_KEY, JSON.stringify(next));
+    writeWorkspaceKey(LIB_KEY, JSON.stringify(next));
     return next;
-  } catch {
-    return [doc];
+  } catch (err) {
+    throw new Error(err instanceof Error && err.message
+      ? `Could not save this resume to the device library: ${err.message}`
+      : "Could not save this resume to the device library. Your previous library was kept.");
   }
 }
 
 export function deleteFromLibrary(id: string): LibraryDoc[] {
   const next = listLibrary().filter((d) => d.id !== id);
-  try {
-    localStorage.setItem(LIB_KEY, JSON.stringify(next));
-  } catch {
-    /* ignore */
-  }
+  writeWorkspaceKey(LIB_KEY, JSON.stringify(next));
   return next;
 }
 
-export function saveLocal(resume: Resume, jd: string, company = "", role = "") {
+/** Persist the active working copy. The return value is backward-compatible
+ * for callers which ignored void before, while allowing new callers to stop a
+ * navigation and show a real failure instead of silently losing the handoff. */
+export function saveLocal(resume: Resume, jd: string, company = "", role = ""): StorageWriteResult {
   try {
-    localStorage.setItem(RESUME_KEY, JSON.stringify(resume));
-    localStorage.setItem(JD_KEY, jd);
-    localStorage.setItem(COMPANY_KEY, company);
-    localStorage.setItem(ROLE_KEY, role);
-    localStorage.setItem(SAVED_AT_KEY, nowIso());
-  } catch {
-    /* private mode: the page still works, it just forgets on reload */
+    writeWorkspaceKey(RESUME_KEY, JSON.stringify(resume));
+    writeWorkspaceKey(JD_KEY, jd);
+    writeWorkspaceKey(COMPANY_KEY, company);
+    writeWorkspaceKey(ROLE_KEY, role);
+    writeWorkspaceKey(SAVED_AT_KEY, nowIso());
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "This draft could not be saved in browser storage. Your previous saved draft may still be shown after a reload.");
   }
 }
 
-export function clearLocal() {
+export function clearLocal(): StorageWriteResult {
   try {
-    localStorage.removeItem(RESUME_KEY);
-    localStorage.removeItem(JD_KEY);
-    localStorage.removeItem(COMPANY_KEY);
-    localStorage.removeItem(ROLE_KEY);
-    localStorage.removeItem(SAVED_AT_KEY);
-  } catch {
-    /* ignore */
+    WORKING_KEYS.forEach((key) => removeWorkspaceKey(key));
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "The working draft could not be cleared.");
   }
 }
 
-export function patchResumeSkills(skills: string[]) {
+export function patchResumeSkills(skills: string[]): StorageWriteResult {
   try {
-    const raw = localStorage.getItem(RESUME_KEY);
+    const raw = readWorkspaceKey(RESUME_KEY);
     const resume = raw ? (JSON.parse(raw) as Resume) : null;
-    if (!resume) return;
-    localStorage.setItem(RESUME_KEY, JSON.stringify({ ...resume, skills }));
-  } catch {
-    /* ignore */
+    if (!resume) return { ok: false, error: "There is no working resume to update." };
+    writeWorkspaceKey(RESUME_KEY, JSON.stringify({ ...resume, skills }));
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "Skills could not be saved in this browser.");
   }
 }
 
 export function loadLocal(): { resume: Resume | null; jd: string; company: string; role: string; saved_at: string } {
   try {
-    const raw = localStorage.getItem(RESUME_KEY);
+    const raw = readWorkspaceKey(RESUME_KEY);
     return {
       resume: raw ? normalizeResume(JSON.parse(raw) as Partial<Resume>) : null,
-      jd: localStorage.getItem(JD_KEY) ?? "",
-      company: localStorage.getItem(COMPANY_KEY) ?? "",
-      role: localStorage.getItem(ROLE_KEY) ?? "",
-      saved_at: localStorage.getItem(SAVED_AT_KEY) ?? "",
+      jd: readWorkspaceKey(JD_KEY) ?? "",
+      company: readWorkspaceKey(COMPANY_KEY) ?? "",
+      role: readWorkspaceKey(ROLE_KEY) ?? "",
+      saved_at: readWorkspaceKey(SAVED_AT_KEY) ?? "",
     };
   } catch {
     return { resume: null, jd: "", company: "", role: "", saved_at: "" };
   }
 }
 
+/** Editor preferences are mirrored because the editor owns its legacy key.
+ * Prefer the active mirror so its latest direct writes are visible to helper
+ * consumers too; bind/signout captures them into the account namespace. */
+function readEditorMirror(key: string): string | null {
+  const store = storage();
+  const owner = ownerId();
+  if (store && owner) return store.getItem(key) ?? store.getItem(scopedKey(owner, key));
+  return readWorkspaceKey(key);
+}
+
+export function loadEditorUiPrefs(): EditorUiPreferences {
+  try {
+    const raw = readEditorMirror(EDITOR_UI_KEY);
+    const parsed = raw ? (JSON.parse(raw) as EditorUiPreferences) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveEditorUiPrefs(patch: EditorUiPreferences): StorageWriteResult {
+  try {
+    const next = { ...loadEditorUiPrefs(), ...patch };
+    writeWorkspaceKey(EDITOR_UI_KEY, JSON.stringify(next));
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "Your design choice could not be saved in this browser.");
+  }
+}
+
+/** Set the library identity before opening an existing document in the editor. */
+export function setEditorDocumentId(id: string): StorageWriteResult {
+  if (!id) return clearEditorDocumentId();
+  try {
+    writeWorkspaceKey(EDITOR_LIBRARY_ID_KEY, id);
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "The editor document identity could not be saved.");
+  }
+}
+
+/** Clear identity whenever upload/blank/sample starts a new working document,
+ * preventing the editor's next Save from overwriting the previously open one. */
+export function clearEditorDocumentId(): StorageWriteResult {
+  try {
+    removeWorkspaceKey(EDITOR_LIBRARY_ID_KEY);
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "The previous editor document identity could not be cleared.");
+  }
+}
+
+// Descriptive aliases for integrations which do not use the legacy "library"
+// terminology. Both operate on the exact key the existing editor reads.
+export const setCurrentEditorDocumentId = setEditorDocumentId;
+export const clearCurrentEditorDocumentId = clearEditorDocumentId;
+
 /** One-shot handoff: the preview's "Use this format" stores the choice so
  * the builder (or the editor-then-builder path) opens with it preselected.
  * Consumed on use — it must never override future recommendations. */
-export function saveFormatChoice(formatId: string) {
+export function saveFormatChoice(formatId: string): StorageWriteResult {
   try {
-    localStorage.setItem(FORMAT_CHOICE_KEY, formatId);
-  } catch {
-    /* ignore */
+    writeWorkspaceKey(FORMAT_CHOICE_KEY, formatId);
+    return { ok: true };
+  } catch (err) {
+    return failure(err, "The format choice could not be saved.");
   }
 }
 
 export function takeFormatChoice(valid: (id: string) => boolean): string | null {
   try {
-    const id = localStorage.getItem(FORMAT_CHOICE_KEY);
+    const id = readWorkspaceKey(FORMAT_CHOICE_KEY);
     if (id && valid(id)) {
-      localStorage.removeItem(FORMAT_CHOICE_KEY);
+      removeWorkspaceKey(FORMAT_CHOICE_KEY);
       return id;
     }
     return null;
@@ -358,7 +617,7 @@ export function takeFormatChoice(valid: (id: string) => boolean): string | null 
  * with the author's format without stealing the builder handoff). */
 export function peekFormatChoice(): string | null {
   try {
-    return localStorage.getItem(FORMAT_CHOICE_KEY);
+    return readWorkspaceKey(FORMAT_CHOICE_KEY);
   } catch {
     return null;
   }

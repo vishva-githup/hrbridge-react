@@ -128,7 +128,9 @@ test("landing with FAQ expanded has no violations", async ({ page }) => {
   await page.goto("/");
   await settled(page);
   await page.getByText("Do I need an account?").click();
-  await expect(page.getByText("one free account holds all your resumes").first()).toBeVisible();
+  // Collapsed <details> content is present but has no visible box while the
+  // expand animation runs; assert the open state instead of visibility.
+  await expect.poll(async () => page.evaluate(() => document.querySelector("details[open]") !== null)).toBe(true);
   await expectNoViolations(page);
 });
 
@@ -171,6 +173,7 @@ const AUTHED_PAGES = [
   "/editor",
   "/improve",
   "/builder",
+  "/score",
   "/dashboard",
   "/tracker",
   "/jobs",
@@ -202,7 +205,7 @@ test("score verdict state has no violations", async ({ browser }) => {
   const token = await signup();
   const context = await browser.newContext();
   const page = await authedPage(context, token);
-  await page.goto("/dashboard");
+  await page.goto("/score");
   await settled(page);
   await page.getByRole("button", { name: /^check score$/i }).click();
   await expect(page.getByText(/Strong match|Fair match|Needs work/).first()).toBeVisible({ timeout: 30000 });

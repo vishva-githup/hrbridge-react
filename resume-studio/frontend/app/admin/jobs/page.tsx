@@ -18,10 +18,14 @@ export default function AdminJobsPage() {
   const [form, setForm] = useState(BLANK);
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [loadedOnce, setLoadedOnce] = useState(false);
 
   const refresh = async () => {
     const out = await api.admin.jobPosts();
     setPosts(out.posts);
+    setLoadedOnce(true);
   };
 
   useEffect(() => {
@@ -43,6 +47,8 @@ export default function AdminJobsPage() {
   }, []);
 
   const submit = async () => {
+    if (submitting) return;
+    setSubmitting(true);
     setError(null);
     try {
       const body = {
@@ -66,6 +72,8 @@ export default function AdminJobsPage() {
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -80,12 +88,22 @@ export default function AdminJobsPage() {
   };
 
   const remove = async (id: string) => {
+    const post = posts.find((p) => p.id === id);
+    if (!window.confirm(`Delete the job post "${post?.title || "this post"}"? It stops ranking in Jobs matches immediately.`)) return;
+    setDeletingId(id);
     setError(null);
     try {
       await api.admin.deleteJobPost(id);
+      // Deleting the post open in the form must clear the stale edit target.
+      if (editing === id) {
+        setEditing(null);
+        setForm(BLANK);
+      }
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Delete failed");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -156,14 +174,20 @@ export default function AdminJobsPage() {
           <textarea value={form.title_words} onChange={(e) => setForm({ ...form, title_words: e.target.value })} rows={2} className="field-input mt-1" />
         </label>
         <div className="flex gap-2 sm:col-span-2">
-          <button onClick={() => void submit()} disabled={!form.title.trim()} className="btn-primary px-5 py-2 text-sm disabled:opacity-50">
-            {editing ? "Save changes" : "Add post"}
+          <button onClick={() => void submit()} disabled={!form.title.trim() || submitting} className="btn-primary px-5 py-2 text-sm disabled:opacity-50">
+            {submitting ? "Saving…" : editing ? "Save changes" : "Add post"}
           </button>
           {editing ? (
             <button onClick={() => { setEditing(null); setForm(BLANK); }} className="btn-secondary px-4 py-2 text-sm">Cancel</button>
           ) : null}
         </div>
       </section>
+      {!loadedOnce ? (
+        <div className="grid gap-4 md:grid-cols-2" aria-busy="true" aria-label="Loading job posts">
+          <div className="card h-32 animate-pulse" />
+          <div className="card h-32 animate-pulse" />
+        </div>
+      ) : null}
       <div className="grid gap-4 md:grid-cols-2">
         {posts.map((p) => (
           <article key={p.id} className="card flex flex-col p-5">
@@ -176,13 +200,13 @@ export default function AdminJobsPage() {
             <h2 className="mt-1 font-bold">{p.title}{p.company ? ` · ${p.company}` : ""}</h2>
             <p className="mt-1 line-clamp-2 text-[13px] text-[var(--color-muted)]">{p.description}</p>
             <div className="mt-3 flex gap-2">
-              <button onClick={() => startEdit(p)} className="btn-secondary px-3 py-1.5 text-xs">Edit</button>
-              <button onClick={() => void remove(p.id)} className="btn-secondary px-3 py-1.5 text-xs">Delete</button>
+              <button onClick={() => startEdit(p)} disabled={deletingId === p.id} className="btn-secondary px-3 py-1.5 text-xs disabled:opacity-50">Edit</button>
+              <button onClick={() => void remove(p.id)} disabled={deletingId === p.id} className="btn-secondary px-3 py-1.5 text-xs text-[var(--color-ember-deep)] disabled:opacity-50">{deletingId === p.id ? "Deleting…" : "Delete"}</button>
             </div>
           </article>
         ))}
       </div>
-      {posts.length === 0 ? <p className="text-sm text-[var(--color-muted)]">No posts yet. Add the roles you are hiring for.</p> : null}
+      {loadedOnce && posts.length === 0 ? <p className="text-sm text-[var(--color-muted)]">No posts yet. Add the roles you are hiring for.</p> : null}
     </div>
   );
 }

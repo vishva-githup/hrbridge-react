@@ -91,12 +91,18 @@ export function ScoreResults({
   tailor,
   parser,
   onChanged,
+  onEditLive,
+  onOpenFormats,
 }: {
   input: { resume: Resume; jd: string; company: string; role: string };
   result: ATSScore;
   tailor: TailorCheckResponse | null;
   parser: ParserViewResponse | null;
-  onChanged: () => void;
+  onChanged: (next?: Resume) => void;
+  /** When provided, these run (saving the scored document first) instead of
+   * plain links that would open whatever working copy happens to be local. */
+  onEditLive?: () => void;
+  onOpenFormats?: () => void;
 }) {
   const verdict = VERDICT[result.verdict];
   const totalKw = result.matched_keywords.length + result.missing_keywords.length;
@@ -147,8 +153,16 @@ export function ScoreResults({
           <h2 className="mt-2 font-[family-name:var(--font-display)] text-2xl font-semibold tracking-tight sm:text-3xl">{verdict.label} for this job</h2>
           <p className="mt-1 max-w-xl text-sm leading-relaxed text-[var(--color-muted)]">{verdict.blurb}</p>
           <div className="no-print mt-4 flex flex-wrap gap-2">
-            <Link href="/editor" className="btn-primary px-5 py-2.5 text-sm">Edit live <Icon name="arrow_forward" /></Link>
-            <Link href="/builder" className="btn-secondary px-5 py-2.5 text-sm">Skip to formats</Link>
+            {onEditLive ? (
+              <button type="button" onClick={onEditLive} className="btn-primary px-5 py-2 text-sm">Edit live <Icon name="arrow_forward" /></button>
+            ) : (
+              <Link href="/editor" className="btn-primary px-5 py-2.5 text-sm">Edit live <Icon name="arrow_forward" /></Link>
+            )}
+            {onOpenFormats ? (
+              <button type="button" onClick={onOpenFormats} className="btn-secondary px-5 py-2 text-sm">Skip to formats</button>
+            ) : (
+              <Link href="/builder" className="btn-secondary px-5 py-2.5 text-sm">Skip to formats</Link>
+            )}
           </div>
         </div>
       </section>
@@ -165,6 +179,9 @@ export function ScoreResults({
           {result.matched_keywords.slice(0, 30).map((kw, i) => (
             <span key={`kw-${kw}-${i}`} className="chip border border-[var(--color-line)] bg-white text-[var(--color-ink)]">{kw}</span>
           ))}
+          {result.matched_keywords.length + result.matched_skills.length === 0 ? (
+            <span className="text-xs font-semibold text-[var(--color-ember-deep)]">No job terms matched yet. Everything the post asks for is in the fix list below.</span>
+          ) : null}
         </div>
       </section>
 
@@ -182,6 +199,10 @@ export function ScoreResults({
         dimensions={result.dimensions}
         onChanged={onChanged}
       />
+
+      {!tailor ? (
+        <p className="text-xs text-[var(--color-muted)]">Requirement-by-requirement check unavailable for this score run. The fix list above still applies.</p>
+      ) : null}
 
       {tailor && tailor.requirements.length > 0 ? (
         <details className="card p-6 sm:p-8">
@@ -232,13 +253,29 @@ export function ScoreResults({
         </details>
       ) : null}
 
+      {!parser ? (
+        <p className="text-xs text-[var(--color-muted)]">Parser view unavailable for this score run.</p>
+      ) : null}
+
       <div className="safe-bottom no-print sticky bottom-4 flex flex-wrap gap-2">
-        <Link href="/editor" className="btn-primary flex-1 px-6 py-3.5 text-center text-sm sm:flex-none sm:px-8">
-          Edit live <Icon name="arrow_forward" />
-        </Link>
-        <Link href="/builder" className="btn-secondary px-6 py-3.5 text-center text-sm sm:px-8">
-          Pick a format
-        </Link>
+        {onEditLive ? (
+          <button type="button" onClick={onEditLive} className="btn-primary flex-1 px-6 py-3.5 text-center text-sm sm:flex-none sm:px-8">
+            Edit live <Icon name="arrow_forward" />
+          </button>
+        ) : (
+          <Link href="/editor" className="btn-primary flex-1 px-6 py-3.5 text-center text-sm sm:flex-none sm:px-8">
+            Edit live <Icon name="arrow_forward" />
+          </Link>
+        )}
+        {onOpenFormats ? (
+          <button type="button" onClick={onOpenFormats} className="btn-secondary px-6 py-3.5 text-center text-sm sm:px-8">
+            Pick a format
+          </button>
+        ) : (
+          <Link href="/builder" className="btn-secondary px-6 py-3.5 text-center text-sm sm:px-8">
+            Pick a format
+          </Link>
+        )}
       </div>
     </div>
   );

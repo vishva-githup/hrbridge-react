@@ -9,9 +9,9 @@ import phoneIcon from '../../assets/icons/phone.svg'
 // ---- CONTACT DETAILS (edit here) ----
 const contact = {
   address: 'HR Bridge, CareerBasket Services Pvt. Ltd., Old No. 12, New No. 39, Apeejay Business Centre, Haddows Road, Thousand Lights West, Nungambakkam, Chennai – 600006, Tamil Nadu, India.',
-  phone: '+91 9941424240',
-  phoneHref: 'tel:+919941424240',
-  email: 'sathish@hrbridge.in',
+  phone: '+91 9791884755',
+  phoneHref: 'tel:+919791884755',
+  email: 'nivetha@hrbridge.in',
   linkedin: 'https://www.linkedin.com/company/hr-bridgecbs',
   instagram: 'https://www.instagram.com/hrbridge_official',
   mapEmbed: 'https://maps.google.com/maps?q=CareerBasket%20Services%20Pvt.%20Ltd.%2C%20Apeejay%20Business%20Centre%2C%20Haddows%20Road%2C%20Nungambakkam%2C%20Chennai&t=m&z=15&output=embed&iwloc=near',
@@ -50,7 +50,8 @@ export default function Footer() {
             <h4 className="footer-h">Get In Touch</h4>
             <div className="contact-row">
               <img src={mapIcon} alt="" />
-              <div><h5>Office Address</h5><p>{contact.address}</p></div>
+              <div><h5>Office Address</h5><a
+                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(contact.address)}`} target="_blank" rel="noopener noreferrer">{contact.address}</a></div>
             </div>
             <div className="contact-row">
               <img src={phoneIcon} alt="" />
@@ -67,7 +68,7 @@ export default function Footer() {
         </div>
 
         <div className="footer-bottom">
-          <p><b>© 2026 HR BRIDGE. All Rights Reserved &nbsp;|&nbsp; <Link to="/terms-conditions-and-privacy-policy">Terms &amp; Conditions</Link></b></p>
+          <p><b>© 2026 HR BRIDGE. All Rights Reserved &nbsp;|&nbsp; <Link to="/terms-conditions">Terms &amp; Conditions</Link></b></p>
           <p className="built">HR Bridge is built and operated by <a href="https://careerbaskets.com/" target="_blank" rel="noreferrer">Careerbasket Services Private Limited.</a></p>
         </div>
       </div>

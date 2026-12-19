@@ -6,13 +6,13 @@ import { motion, useReducedMotion, useSpring, useTransform } from "motion/react"
 
 import {
   api,
-  loadLocal,
   saveLocal,
   snapshotVersion,
   type ATSScore,
   type DimensionScore,
   type ImprovementPlan,
   type Resume,
+  type Suggestion,
   type TailorCheckResponse,
 } from "@/lib/api";
 import { Icon } from "@/components/Icon";
@@ -99,7 +99,7 @@ export function FixList({
   missingSkills?: string[];
   missingKeywords?: string[];
   dimensions?: DimensionScore[];
-  onChanged?: () => void;
+  onChanged?: (next?: Resume) => void;
 }) {
   const [plan, setPlan] = useState<ImprovementPlan | null>(null);
   const [tailor, setTailor] = useState<TailorCheckResponse | null>(null);
@@ -115,6 +115,22 @@ export function FixList({
   const [openDim, setOpenDim] = useState<string | null>(null);
   const [gains, setGains] = useState<Record<string, TermGain[]>>({});
   const [gainsBusy, setGainsBusy] = useState<string | null>(null);
+  const [gainsFailed, setGainsFailed] = useState<Record<string, boolean>>({});
+  // The resume being fixed: starts as the prop, then tracks every apply and
+  // undo. Rescans measure this working copy — never the stale snapshot the
+  // parent rendered with — so applied fixes visibly move the list.
+  const [liveResume, setLiveResume] = useState<Resume>(resume);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setLiveResume(resume));
+    return () => cancelAnimationFrame(id);
+  }, [resume]);
+  // Dimension bars follow the newest score the parent passes in (a manual
+  // rescore replaces dimensions wholesale, it must not freeze at the first).
+  useEffect(() => {
+    if (!dimensions) return;
+    const id = requestAnimationFrame(() => setDims(dimensions));
+    return () => cancelAnimationFrame(id);
+  }, [dimensions]);
 
   useEffect(() => {
     let active = true;
@@ -127,14 +143,18 @@ export function FixList({
     });
     void (async () => {
       try {
+        if (jd.trim().length < 80) {
+          throw new Error("Paste the full job post first. A short snippet cannot produce honest fixes.");
+        }
+        const base = liveResume;
         const [improved, tailored] = await Promise.all([
-          api.improve(resume, jd, company || undefined),
-          api.tailorCheck(resume, jd),
+          api.improve(base, jd, company || undefined),
+          api.tailorCheck(base, jd),
         ]);
         let lists = scoreLists;
         let dimList = dims;
         if (missingSkills === undefined || missingKeywords === undefined || dimensions === undefined) {
-          const scored: ATSScore = await api.score(resume, jd);
+          const scored: ATSScore = await api.score(base, jd);
           if (missingSkills === undefined || missingKeywords === undefined) {
             lists = { missing_skills: scored.missing_skills, missing_keywords: scored.missing_keywords };
           }
@@ -157,23 +177,25 @@ export function FixList({
       cancelAnimationFrame(id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshKey is the explicit reload signal
-  }, [resume, jd, refreshKey]);
+  }, [liveResume, jd, refreshKey]);
 
   const skills = missingSkills ?? scoreLists?.missing_skills ?? [];
   const keywords = missingKeywords ?? scoreLists?.missing_keywords ?? [];
 
-  const refresh = () => {
+  const refresh = (next?: Resume) => {
     setRefreshKey((k) => k + 1);
-    onChanged?.();
+    onChanged?.(next);
   };
 
-  const copy = async (text: string) => {
+  const copy = async (text: string): Promise<boolean> => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(text.slice(0, 24));
       setTimeout(() => setCopied(null), 1500);
+      return true;
     } catch {
-      /* clipboard unavailable */
+      setNotice("Copy failed. Select the text and copy it manually.");
+      return false;
     }
   };
 
@@ -186,31 +208,113 @@ export function FixList({
     });
 
   const applySkill = (skill: string) => {
-    const current = loadLocal();
-    const base = current.resume ?? resume;
+    // Always edit the resume this list is actually fixing (the prop-tracked
+    // working copy), never whatever happens to sit in local storage.
+    const base = liveResume;
     if (base.skills.some((s) => s.toLowerCase() === skill.toLowerCase())) {
       setNotice(`"${skill}" is already in your skills. Nothing to add.`);
       return;
     }
+    const next = { ...base, skills: [...base.skills, skill] };
+    commitResume(next, `Before adding ${skill}`, `Added "${skill}". Rescanning everything now.`);
+  };
+
+  // One commit path for every apply: snapshot for undo, persist, track the
+  // working copy for the rescan, and tell the user what just happened.
+  const commitResume = (next: Resume, label: string, message: string) => {
+    // Undo snapshot and persisted JD/company/role come from the props this
+    // list was rendered with, so an apply can never overwrite them with an
+    // unrelated local working copy.
+    const fallback = liveResume;
     setUndoable({
-      resume: base, jd: current.jd ?? jd, company: current.company ?? company, role: current.role ?? role,
-      label: `Before adding ${skill}`,
+      resume: fallback, jd, company, role,
+      label,
     });
-    snapshotVersion(base, `Before adding ${skill}`);
-    saveLocal(
-      { ...base, skills: [...base.skills, skill] },
-      current.jd ?? jd, current.company ?? company, current.role ?? role,
-    );
-    setNotice(`Added "${skill}". Rescanning everything now.`);
-    refresh();
+    snapshotVersion(fallback, label);
+    saveLocal(next, jd, company, role);
+    setLiveResume(next);
+    setNotice(message);
+    refresh(next);
+  };
+
+  /** First “quoted” stretch in backend copy (fancy or plain quotes). */
+  const quotedPart = (text: string): string | null => {
+    const m = text.match(/[“"]([^”"]+)[”"]/);
+    return m ? m[1].replace(/[.….,;:]+$/, "").trim() || null : null;
+  };
+
+  /** Which fixes the button can perform for real (no invented content). */
+  const fixKind = (s: Suggestion): "skill" | "bullet" | null => {
+    const area = (s.area || "").toLowerCase();
+    if (area.includes("keyword")) return quotedPart(s.what) ? "skill" : null;
+    if (area.includes("bullet")) return bulletRewrite(s) ? "bullet" : null;
+    return null;
+  };
+
+  /** The backend's mechanical bullet rewrite, located in the working copy. */
+  const bulletRewrite = (s: Suggestion): { jobIndex: number; bulletIndex: number; rewrite: string } | null => {
+    const rewrite = quotedPart(s.fix);
+    if (!rewrite) return null;
+    const parts = [...s.what.matchAll(/[“"]([^”"]+)[”"]/g)].map((m) => m[1]);
+    const title = parts[0] ?? "";
+    const prefix = (parts[1] ?? "").replace(/…$/, "").slice(0, 50);
+    if (!prefix) return null;
+    const jobs = liveResume.experience;
+    const titled = title ? jobs.findIndex((j) => j.title === title) : -1;
+    const order = titled >= 0 ? [titled, ...jobs.map((_, i) => i).filter((i) => i !== titled)] : jobs.map((_, i) => i);
+    for (const ji of order) {
+      const bi = jobs[ji].bullets.findIndex((b) => b.startsWith(prefix));
+      if (bi >= 0) return { jobIndex: ji, bulletIndex: bi, rewrite };
+    }
+    return null;
+  };
+
+  const applyBulletFix = (s: Suggestion): boolean => {
+    const target = bulletRewrite(s);
+    if (!target) return false;
+    const base = liveResume;
+    const next = {
+      ...base,
+      experience: base.experience.map((job, ji) =>
+        ji === target.jobIndex
+          ? { ...job, bullets: job.bullets.map((b, bi) => (bi === target.bulletIndex ? target.rewrite : b)) }
+          : job,
+      ),
+    };
+    commitResume(next, `Before rewriting a ${s.area.toLowerCase()} bullet`, "Bullet rewritten with the suggested line. Rescanning everything now.");
+    return true;
+  };
+
+  /** The Apply fix button: performs the fix for real, or falls back to
+   * opening the right editor section with the fix text on the clipboard. */
+  const applyFix = (s: Suggestion) => {
+    const kind = fixKind(s);
+    if (kind === "skill") {
+      const term = quotedPart(s.what);
+      if (term) {
+        applySkill(term);
+        return;
+      }
+    }
+    if (kind === "bullet") {
+      if (applyBulletFix(s)) return;
+    }
+    // Only leave the page once the fix text is safely on the clipboard;
+    // a failed copy stays put with the text visible to copy by hand.
+    void (async () => {
+      const copiedOk = await copy(s.fix);
+      if (copiedOk) window.location.assign(editorAnchor(s.area));
+    })();
   };
 
   const undoApply = () => {
     if (!undoable) return;
-    saveLocal(undoable.resume, undoable.jd, undoable.company, undoable.role);
+    const restored = undoable.resume;
+    saveLocal(restored, undoable.jd, undoable.company, undoable.role);
+    setLiveResume(restored);
     setUndoable(null);
     setNotice("Undone. Back to where you were. Rescanning.");
-    refresh();
+    refresh(restored);
   };
 
   // Measured gain: apply each term to a COPY and rescore through the real
@@ -219,17 +323,17 @@ export function FixList({
     if (gains[dimKey] || gainsBusy) return;
     setGainsBusy(dimKey);
     try {
-      const base = await api.score(resume, jd);
+      const base = await api.score(liveResume, jd);
       const out: TermGain[] = [];
       for (const term of terms.slice(0, 12)) {
-        if (resume.skills.some((s) => s.toLowerCase() === term.toLowerCase())) continue;
-        const hypo = await api.score({ ...resume, skills: [...resume.skills, term] }, jd);
+        if (liveResume.skills.some((s) => s.toLowerCase() === term.toLowerCase())) continue;
+        const hypo = await api.score({ ...liveResume, skills: [...liveResume.skills, term] }, jd);
         out.push({ term, gain: Math.max(0, hypo.score - base.score) });
       }
       out.sort((a, b) => b.gain - a.gain);
       setGains((g) => ({ ...g, [dimKey]: out }));
     } catch {
-      /* gains stay hidden — the fixes still work */
+      setGainsFailed((prev) => ({ ...prev, [dimKey]: true }));
     } finally {
       setGainsBusy(null);
     }
@@ -275,7 +379,17 @@ export function FixList({
     return (
       <div className="card space-y-3 p-6" role="alert">
         <p className="text-sm text-[var(--color-ember-deep)]">{error ?? "Could not load the fix list."}</p>
-        <p className="text-sm text-[var(--color-muted)]">Your resume is safe. Nothing was changed. Try again in a moment.</p>
+        <p className="text-sm text-[var(--color-muted)]">
+          {undoable
+            ? "Your last fix was saved before this failed. Undo it, or try the rescan again."
+            : "Your resume is safe. Nothing was changed. Try again in a moment."}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => { setError(null); setRefreshKey((k) => k + 1); }} className="btn-primary min-h-[44px] px-4 py-2 text-sm">Try again</button>
+          {undoable ? (
+            <button type="button" onClick={undoApply} className="btn-secondary min-h-[44px] px-4 py-2 text-sm">Undo last fix</button>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -297,7 +411,7 @@ export function FixList({
         type="button"
         onClick={() => applySkill(term)}
         title={`Add "${term}" to your skills${gain !== null && gain > 0 ? `: worth about ${gain} point${gain === 1 ? "" : "s"}` : ""}`}
-        className="chip border-2 border-[var(--color-ember)] bg-white text-[var(--color-ember-deep)] transition-colors hover:bg-[var(--color-paper)]"
+        className="chip border-2 border-[var(--color-pine)] bg-white text-[var(--color-pine-deep)] transition-colors hover:bg-[var(--color-paper)]"
       >
         + {term}{gain !== null && gain > 0 ? ` · +${gain}` : ""}
       </button>
@@ -395,12 +509,15 @@ export function FixList({
                     ) : null}
                     {gainsBusy === dim.key ? (
                       <p className="mt-2 text-xs text-[var(--color-muted)]" aria-busy="true">Measuring point gains…</p>
+                    ) : gainsFailed[dim.key] ? (
+                      <p className="mt-2 text-xs text-[var(--color-muted)]">Point gains unavailable right now. The fixes below still work.</p>
                     ) : null}
                     {suggestions.length > 0 ? (
                       <ol className="mt-3 space-y-3">
                         {suggestions.map((s, i) => {
                           const id = `${dim.key}-${s.priority}-${s.area}-${i}`;
                           const isDone = done.has(id);
+                          const kind = !isDone ? fixKind(s) : null;
                           if (isDone) {
                             return (
                               <li key={id} className="flex items-center justify-between gap-3 rounded-xl bg-[var(--color-paper)] p-3 opacity-60">
@@ -422,6 +539,14 @@ export function FixList({
                                 <p><span className="font-semibold">Exactly what to do: </span>{s.fix}</p>
                               </div>
                               <div className="mt-3 flex flex-wrap gap-2">
+                                {kind ? (
+                                  <button
+                                    onClick={() => applyFix(s)}
+                                    className="btn-primary px-3 py-1.5 text-xs"
+                                  >
+                                    Apply fix <Icon name="check" />
+                                  </button>
+                                ) : null}
                                 <button
                                   onClick={() => toggleDone(id)}
                                   aria-pressed="false"
@@ -433,9 +558,11 @@ export function FixList({
                                 <button onClick={() => void copy(s.fix)} className="btn-secondary px-3 py-1.5 text-xs">
                                   {copied === s.fix.slice(0, 24) ? "Copied" : "Copy fix"}
                                 </button>
-                                <Link href={editorAnchor(s.area)} className="btn-primary px-3 py-1.5 text-xs">
-                                  Fix in editor <Icon name="arrow_forward" />
-                                </Link>
+                                {kind ? null : (
+                                  <a href={editorAnchor(s.area)} className="btn-primary px-3 py-1.5 text-xs">
+                                    Fix in editor <Icon name="arrow_forward" />
+                                  </a>
+                                )}
                               </div>
                               <p className="mt-2 text-[11px] font-semibold tracking-wide text-[var(--color-ink-soft)] uppercase">{s.area}</p>
                             </li>
@@ -450,9 +577,9 @@ export function FixList({
                             <p><span className="font-semibold">The job asks: </span>{req.text}</p>
                             <p className="mt-1 text-xs text-[var(--color-muted)]">No evidence in your resume yet. Add an honest line in the editor, or expect this question live.</p>
                             <div className="mt-2">
-                              <Link href="/editor#eg-experience" className="btn-secondary px-3 py-1.5 text-xs">
+                              <a href="/editor#eg-experience" className="btn-secondary px-3 py-1.5 text-xs">
                                 Add evidence in editor <Icon name="arrow_forward" />
-                              </Link>
+                              </a>
                             </div>
                           </li>
                         ))}

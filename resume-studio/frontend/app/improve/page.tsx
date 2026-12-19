@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { loadLocal } from "@/lib/api";
+import { hasResumeContent } from "@/lib/sample";
 import { Icon } from "@/components/Icon";
 import { FixList } from "@/components/FixList";
 import { MatchQuality } from "@/components/MatchQuality";
@@ -15,17 +16,27 @@ import { PageHeader } from "@/components/PageHeader";
  * breathe. One source of truth — never a competing summary.
  */
 export default function ImprovePage() {
-  const [input] = useState(() => (typeof window === "undefined" ? null : loadLocal()));
+  const [input, setInput] = useState(() => (typeof window === "undefined" ? null : loadLocal()));
   const authed = useRequireAuth();
 
   if (!authed) return <AuthGateFallback />;
 
-  if (!input?.resume || !input?.jd) {
+  if (!input?.resume || !hasResumeContent(input.resume)) {
     return (
       <div className="card space-y-3 p-6">
         <p className="font-semibold">No resume loaded yet.</p>
         <p className="text-sm text-[var(--color-muted)]">Upload one and paste the job post. Every fix below is written for that exact pairing.</p>
-        <Link href="/" className="btn-primary inline-block px-5 py-2.5 text-sm">Start with an upload</Link>
+        <Link href="/upload" className="btn-primary inline-block px-5 py-2.5 text-sm">Start with an upload</Link>
+      </div>
+    );
+  }
+
+  if (!input.jd?.trim() || input.jd.trim().length < 80) {
+    return (
+      <div className="card space-y-3 p-6">
+        <p className="font-semibold">Paste the full job post first.</p>
+        <p className="text-sm text-[var(--color-muted)]">Fixes are written against a specific job post. A missing or very short post cannot produce honest fixes. Paste the full post on the Score page, then come back.</p>
+        <Link href="/score" className="btn-primary inline-block px-5 py-2.5 text-sm">Paste the job post on Score</Link>
       </div>
     );
   }
@@ -39,11 +50,21 @@ export default function ImprovePage() {
         accent="pine"
       />
 
+      <p className="text-xs leading-relaxed text-[var(--color-muted)]">
+        Fixing <strong className="text-[var(--color-ink)]">{input.resume.name?.replace(/<[^>]*>/g, "").trim() || "your resume"}</strong>
+        {input.company || input.role ? <> for <strong className="text-[var(--color-ink)]">{[input.company, input.role].filter(Boolean).join(" · ")}</strong></> : null}
+        {" "}against: <em>“{input.jd.trim().slice(0, 160)}{input.jd.trim().length > 160 ? "…" : ""}”</em>{" "}
+        Change the pairing on the <Link href="/score" className="font-semibold underline underline-offset-2">Score page</Link>.
+      </p>
+
       <FixList
         resume={input.resume}
         jd={input.jd}
         company={input.company}
         role={input.role}
+        onChanged={(next) => {
+          if (next) setInput((prev) => (prev ? { ...prev, resume: next } : prev));
+        }}
       />
 
       {input.resume && input.jd ? (

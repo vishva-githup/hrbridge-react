@@ -13,12 +13,31 @@ export default function AdminUsersPage() {
   const [q, setQ] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [loadedOnce, setLoadedOnce] = useState(false);
 
   const load = useCallback(async (query: string) => {
-    const out = await api.admin.users({ q: query || undefined, limit: 50 });
-    setUsers(out.users);
-    setTotal(out.total);
+    try {
+      const out = await api.admin.users({ q: query || undefined, limit: 50, offset: 0 });
+      setUsers(out.users);
+      setTotal(out.total);
+      setLoadedOnce(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Load failed");
+    }
   }, []);
+
+  const loadMore = async () => {
+    try {
+      const out = await api.admin.users({ q: q || undefined, limit: 50, offset: users.length });
+      setUsers((prev) => {
+        const seen = new Set(prev.map((u) => u.id));
+        return [...prev, ...out.users.filter((u) => !seen.has(u.id))];
+      });
+      setTotal(out.total);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Load failed");
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -30,7 +49,7 @@ export default function AdminUsersPage() {
           setError("Admins only.");
           return;
         }
-        return load("").catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Load failed"));
+        return load("");
       })
       .catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Load failed"));
     return () => {
@@ -51,7 +70,7 @@ export default function AdminUsersPage() {
     }
   };
 
-  if (error || (me && !me.is_admin)) {
+  if ((error && !me) || (me && !me.is_admin)) {
     return (
       <div className="mx-auto max-w-xl space-y-5">
         <AdminTabs />
@@ -73,15 +92,26 @@ export default function AdminUsersPage() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") void load(q).catch(() => undefined); }}
+          onKeyDown={(e) => { if (e.key === "Enter") void load(q); }}
           type="search"
           enterKeyHint="search"
           placeholder="Search name or email…"
           className="field-input max-w-xs"
         />
-        <button onClick={() => void load(q).catch(() => undefined)} className="btn-secondary px-4 py-2 text-sm">Search</button>
+        <button onClick={() => void load(q)} className="btn-secondary px-4 py-2 text-sm">Search</button>
       </section>
-      {error ? <p role="alert" className="text-sm text-[var(--color-ember-deep)]">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-ember-deep)]">
+          <span>{error}</span>
+          {!loadedOnce ? <button type="button" onClick={() => { setError(null); void load(""); }} className="btn-secondary min-h-[44px] px-3 py-1.5 text-xs">Try again</button> : null}
+        </p>
+      ) : null}
+      {!loadedOnce ? (
+        <div className="grid gap-4 md:grid-cols-2" aria-busy="true" aria-label="Loading users">
+          <div className="card h-32 animate-pulse" />
+          <div className="card h-32 animate-pulse" />
+        </div>
+      ) : null}
       <div className="grid gap-4 md:grid-cols-2">
         {users.map((u) => (
           <article key={u.id} className="card flex flex-col p-5">
@@ -113,7 +143,15 @@ export default function AdminUsersPage() {
           </article>
         ))}
       </div>
-      {users.length === 0 ? <p className="text-sm text-[var(--color-muted)]">No users match.</p> : null}
+      {loadedOnce && users.length === 0 ? <p className="text-sm text-[var(--color-muted)]">No users match.</p> : null}
+      {loadedOnce && users.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-xs text-[var(--color-muted)]">Showing {users.length} of {total}</p>
+          {users.length < total ? (
+            <button type="button" onClick={() => void loadMore()} className="btn-secondary min-h-[44px] px-4 py-2 text-sm">Load more users</button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

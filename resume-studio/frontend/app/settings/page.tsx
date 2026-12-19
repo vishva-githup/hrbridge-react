@@ -18,6 +18,7 @@ export default function SettingsPage() {
   const [me, setMe] = useState<User | null>(null);
   const [failed, setFailed] = useState(false);
   const [providers, setProviders] = useState<AIProvider[]>([]);
+  const [providersError, setProvidersError] = useState<string | null>(null);
   const [provider, setProvider] = useState(() => {
     if (typeof window === "undefined") return "auto";
     return selectedAIProvider();
@@ -39,8 +40,17 @@ export default function SettingsPage() {
   const [nameBusy, setNameBusy] = useState(false);
   const [nameMsg, setNameMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
+  const [deletePw, setDeletePw] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteMsg, setDeleteMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
   const submitName = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!newName.trim()) {
+      setNameMsg({ kind: "err", text: "Enter a name first. Spaces alone are not a name." });
+      return;
+    }
     setNameBusy(true);
     setNameMsg(null);
     try {
@@ -48,10 +58,24 @@ export default function SettingsPage() {
       setMe((m) => (m ? { ...m, name: out.name } : m));
       setNewName("");
       setNameMsg({ kind: "ok", text: "Name updated." });
+      window.dispatchEvent(new Event("hrbridge:user-changed"));
     } catch (err) {
       setNameMsg({ kind: "err", text: err instanceof Error ? err.message : "Could not change name." });
     } finally {
       setNameBusy(false);
+    }
+  };
+
+  const loadProviders = async () => {
+    try {
+      const r = await api.providers();
+      setProviders(r.providers);
+      setProvidersError(null);
+      // A stored provider that no longer exists must not ride along hidden:
+      // the select would show one thing while Save persists another.
+      setProvider((prev) => (prev === "auto" || r.providers.some((p) => p.id === prev) ? prev : "auto"));
+    } catch (err) {
+      setProvidersError(err instanceof Error ? err.message : "Workspace providers could not be loaded.");
     }
   };
 
@@ -61,11 +85,9 @@ export default function SettingsPage() {
       .then((u) => {
         if (!active) return;
         setMe(u);
-        if (u.is_admin) {
-          return api.providers().then((r) => {
-            if (active) setProviders(r.providers);
-          });
-        }
+        // Providers are optional garnish on this page: their failure shows
+        // inline in the Workspace AI section, never as a sign-in dead end.
+        if (u.is_admin) void loadProviders();
       })
       .catch(() => active && setFailed(true));
     return () => {
@@ -91,6 +113,7 @@ export default function SettingsPage() {
       setNewEmail("");
       setEmailPassword("");
       setEmailMsg({ kind: "ok", text: `Email changed to ${out.email}. Use it next time you sign in.` });
+      window.dispatchEvent(new Event("hrbridge:user-changed"));
     } catch (err) {
       setEmailMsg({ kind: "err", text: err instanceof Error ? err.message : "Could not change email." });
     } finally {
@@ -119,6 +142,24 @@ export default function SettingsPage() {
     } catch (err) {
       setPwMsg({ kind: "err", text: err instanceof Error ? err.message : "Could not change password." });
       setPwBusy(false);
+    }
+  };
+
+  const submitDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deletePw) {
+      setDeleteMsg({ kind: "err", text: "Enter your password to confirm deletion." });
+      return;
+    }
+    setDeleteBusy(true);
+    setDeleteMsg(null);
+    try {
+      await api.auth.deleteAccount(deletePw);
+      setToken("");
+      router.replace("/");
+    } catch (err) {
+      setDeleteMsg({ kind: "err", text: err instanceof Error ? err.message : "Could not delete the account. Nothing was changed." });
+      setDeleteBusy(false);
     }
   };
 
@@ -210,9 +251,44 @@ export default function SettingsPage() {
         </div>
       </section>
 
+      <section className="card space-y-3 p-5 sm:p-6" aria-label="Delete account">
+        <h2 className="font-[family-name:var(--font-display)] text-lg font-bold text-[var(--color-ember-deep)]">Delete account</h2>
+        <p className="text-sm leading-relaxed text-[var(--color-muted)]">
+          Permanently deletes your account and every resume saved to it on our servers, plus your profile, career graph,
+          and community stories. This cannot be undone. Resume copies stored only on this device stay on this device;
+          remove them from the Dashboard if you want them gone too.
+        </p>
+        {!confirmDelete ? (
+          <button type="button" onClick={() => setConfirmDelete(true)} className="btn-secondary min-h-[44px] px-4 py-2 text-sm text-[var(--color-ember-deep)]">
+            Delete my account…
+          </button>
+        ) : (
+          <form onSubmit={(e) => void submitDeleteAccount(e)} className="space-y-3 rounded-xl border-2 border-[var(--color-ember)] p-4">
+            <p className="text-sm font-semibold" role="alert">Are you sure? Enter your password to erase the account for {me?.email ?? "this account"}.</p>
+            <label className="block max-w-sm">
+              <span className="text-xs font-semibold text-[var(--color-muted)]">Current password</span>
+              <input value={deletePw} onChange={(e) => setDeletePw(e.target.value)} type="password" required autoComplete="current-password" className="field-input mt-1" />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" disabled={deleteBusy || !deletePw} className="btn-primary min-h-[44px] bg-[var(--color-ember)] px-4 py-2 text-sm disabled:opacity-50">
+                {deleteBusy ? "Deleting…" : "Delete account permanently"}
+              </button>
+              <button type="button" onClick={() => { setConfirmDelete(false); setDeletePw(""); setDeleteMsg(null); }} disabled={deleteBusy} className="btn-secondary min-h-[44px] px-4 py-2 text-sm">Keep my account</button>
+            </div>
+            {deleteMsg ? <p role={deleteMsg.kind === "err" ? "alert" : "status"} className={`text-sm ${deleteMsg.kind === "err" ? "text-[var(--color-ember-deep)]" : "font-semibold text-[var(--color-pine-deep)]"}`}>{deleteMsg.text}</p> : null}
+          </form>
+        )}
+      </section>
+
       {me?.is_admin ? (
         <section className="card space-y-3 p-5" aria-label="Workspace AI">
           <h2 className="font-[family-name:var(--font-display)] text-lg font-bold">Workspace AI</h2>
+          {providersError ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-line)] px-3 py-2 text-xs text-[var(--color-ember-deep)]">
+              <span>Provider list unavailable: {providersError}</span>
+              <button type="button" onClick={() => void loadProviders()} className="btn-secondary min-h-[44px] shrink-0 px-3 py-1.5 text-xs">Try again</button>
+            </div>
+          ) : null}
           <label className="block">
             <span className="text-xs font-semibold text-[var(--color-muted)]">Assistant</span>
             <select value={provider} onChange={(e) => setProvider(e.target.value)} className="field-input mt-1">

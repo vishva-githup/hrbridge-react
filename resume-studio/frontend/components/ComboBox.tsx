@@ -39,7 +39,16 @@ export function ComboBox({
   const filtered = query
     ? options.filter((o) => o.toLowerCase().includes(query))
     : options;
-  const activeId = highlight >= 0 && highlight < filtered.length ? `${listId}-${highlight}` : undefined;
+  // Navigation is capped at what actually renders (60 rows): highlighting
+  // an unrendered option let Enter pick something invisible.
+  const renderedCount = Math.min(filtered.length, 60);
+  const activeId = highlight >= 0 && highlight < renderedCount ? `${listId}-${highlight}` : undefined;
+
+  // Keep the highlighted row visible inside the scrollable listbox.
+  useEffect(() => {
+    if (!open || highlight < 0) return;
+    document.getElementById(`${listId}-${highlight}`)?.scrollIntoView({ block: "nearest" });
+  }, [highlight, open, listId]);
 
   // Dismiss on outside pointer; Escape closes and hands focus back.
   useEffect(() => {
@@ -76,22 +85,26 @@ export function ComboBox({
         setHighlight(0);
         return;
       }
-      setHighlight((h) => (filtered.length === 0 ? -1 : (h + 1) % filtered.length));
+      setHighlight((h) => (renderedCount === 0 ? -1 : (h + 1) % renderedCount));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       if (!open) {
         setOpen(true);
-        setHighlight(filtered.length - 1);
+        setHighlight(renderedCount - 1);
         return;
       }
-      setHighlight((h) => (filtered.length === 0 ? -1 : (h - 1 + filtered.length) % filtered.length));
+      setHighlight((h) => (renderedCount === 0 ? -1 : (h - 1 + renderedCount) % renderedCount));
     } else if (e.key === "Enter") {
-      if (open && highlight >= 0 && highlight < filtered.length) {
+      if (open && highlight >= 0 && highlight < renderedCount) {
         e.preventDefault();
         pick(filtered[highlight]);
         return;
       }
-      if (!open) onEnter?.();
+      // Typed-open with no highlight: Enter still means submit. Close the
+      // list (typed text stays as the value) and fire the submit action
+      // instead of silently doing nothing.
+      if (open) setOpen(false);
+      onEnter?.();
     }
   };
 

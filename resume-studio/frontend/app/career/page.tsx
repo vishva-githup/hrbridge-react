@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { api, loadLocal, type CareerGraph, type CareerVoice, type IntakeQuestion, type Resume } from "@/lib/api";
+import { api, loadLocal, saveLocal, type CareerGraph, type CareerVoice, type IntakeQuestion, type Resume } from "@/lib/api";
+import { hasResumeContent } from "@/lib/sample";
 import { Icon } from "@/components/Icon";
 import { AuthGateFallback, useRequireAuth } from "@/components/RequireAuth";
 import { PageHeader } from "@/components/PageHeader";
@@ -16,7 +17,10 @@ import { PageHeader } from "@/components/PageHeader";
 export default function CareerPage() {
   const [input] = useState(() => (typeof window === "undefined" ? null : loadLocal()));
   const resume = (input?.resume ?? null) as Resume | null;
-  const jd = input?.jd ?? "";
+  const [jdText, setJdText] = useState(input?.jd ?? "");
+  const jdReady = jdText.trim().length >= 80;
+  const [graphFailed, setGraphFailed] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   const [graph, setGraph] = useState<CareerGraph | null>(null);
   const [voice, setVoice] = useState<CareerVoice | null>(null);
   const [questions, setQuestions] = useState<IntakeQuestion[] | null>(null);
@@ -35,21 +39,26 @@ export default function CareerPage() {
         if (!active) return;
         setGraph(r.graph);
         setVoice(r.voice);
+        setGraphFailed(false);
       })
-      .catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Career graph failed"));
+      .catch(() => active && setGraphFailed(true));
     return () => {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authed]);
+  }, [authed, retryKey]);
 
   if (!authed) return <AuthGateFallback />;
 
-  if (!resume) {
+  if (!resume || !hasResumeContent(resume)) {
     return (
       <div className="card space-y-3 p-6">
         <p className="font-semibold">No resume loaded yet.</p>
-        <Link href="/" className="btn-primary inline-block px-5 py-2.5 text-sm">Start with an upload</Link>
+        <p className="text-sm text-[var(--color-muted)]">Career intelligence reads the resume currently loaded in your editor. Upload one, or pick a saved resume on the Score page and open it in the editor first.</p>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/upload" className="btn-primary inline-block px-5 py-2.5 text-sm">Start with an upload</Link>
+          <Link href="/score" className="btn-secondary inline-block px-5 py-2.5 text-sm">Pick a saved resume on Score</Link>
+        </div>
       </div>
     );
   }
@@ -76,6 +85,29 @@ export default function CareerPage() {
       />
       {error ? <p role="alert" className="text-sm text-[var(--color-ember-deep)]">{error}</p> : null}
 
+      <section className="card p-5" aria-label="Resume and job post used">
+        <p className="text-sm">
+          Analysing <strong>{resume.name?.replace(/<[^>]*>/g, "").trim() || "your resume"}</strong>
+          {input?.company || input?.role ? <> for <strong>{[input?.company, input?.role].filter(Boolean).join(" · ")}</strong></> : null}.
+        </p>
+        <label className="mt-3 block">
+          <span className="text-xs font-semibold text-[var(--color-muted)]">Job post for the gap map (paste or replace the full post here)</span>
+          <textarea
+            value={jdText}
+            onChange={(e) => { setJdText(e.target.value); setGaps(null); }}
+            onBlur={() => { if (resume) saveLocal(resume, jdText, input?.company ?? "", input?.role ?? ""); }}
+            rows={4}
+            placeholder="Paste the full job post. The gap map scores against exactly this text."
+            className="field-input mt-1"
+          />
+        </label>
+        {!jdReady ? (
+          <p className="mt-1 text-xs font-semibold text-[var(--color-marigold-deep)]">
+            {jdText.trim() ? "This looks too short for a reliable gap map. Paste the full job post." : "No job post loaded. Paste one above to enable the gap map."}
+          </p>
+        ) : null}
+      </section>
+
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Career analyses">
         <button onClick={() => void run("intake", async () => setQuestions((await api.career.intake(resume)).questions))} disabled={busy !== null} className="btn-secondary px-3 py-1.5 text-xs disabled:opacity-50">
           {busy === "intake" ? "…" : "Deep intake"}
@@ -86,7 +118,7 @@ export default function CareerPage() {
         <button onClick={() => void run("strengths", async () => setStrengths((await api.career.hiddenStrengths(resume)).strengths))} disabled={busy !== null} className="btn-secondary px-3 py-1.5 text-xs disabled:opacity-50">
           {busy === "strengths" ? "…" : "Hidden strengths"}
         </button>
-        <button onClick={() => void run("gaps", async () => { const g = await api.career.gaps(resume, jd, input?.company ?? "", input?.role ?? ""); setGaps({ ...g.gaps, winning_sample: g.winning_sample }); })} disabled={busy !== null || !jd.trim()} title={jd.trim() ? undefined : "Load a job post first"} className="btn-secondary px-3 py-1.5 text-xs disabled:opacity-50">
+        <button onClick={() => void run("gaps", async () => { const g = await api.career.gaps(resume, jdText, input?.company ?? "", input?.role ?? ""); setGaps({ ...g.gaps, winning_sample: g.winning_sample }); })} disabled={busy !== null || !jdReady} title={jdReady ? undefined : "Paste a full job post above first"} className="btn-secondary px-3 py-1.5 text-xs disabled:opacity-50">
           {busy === "gaps" ? "…" : "Gap map vs this JD"}
         </button>
       </div>
@@ -95,7 +127,14 @@ export default function CareerPage() {
         <section className="card p-5" aria-label="Knowledge graph">
           <h2 className="font-bold">Knowledge graph</h2>
           {!graph ? (
-            <p className="mt-1 text-sm text-[var(--color-muted)]">Building from your resume…</p>
+            graphFailed ? (
+              <div className="mt-1">
+                <p className="text-sm text-[var(--color-ember-deep)]">Couldn&apos;t build the knowledge graph and voice profile.</p>
+                <button type="button" onClick={() => { setGraphFailed(false); setRetryKey((k) => k + 1); }} className="btn-secondary mt-2 min-h-[44px] px-4 py-2 text-xs">Try again</button>
+              </div>
+            ) : (
+              <p className="mt-1 text-sm text-[var(--color-muted)]">Building from your resume…</p>
+            )
           ) : (
             <div className="mt-2 space-y-2 text-[13px]">
               <p><strong>{graph.experiences.length}</strong> roles · <strong>{graph.skills.length}</strong> skills · <strong>{graph.stories.length}</strong> stories · <strong>{graph.metrics.length}</strong> metrics</p>
@@ -115,7 +154,11 @@ export default function CareerPage() {
         <section className="card p-5" aria-label="Voice profile">
           <h2 className="font-bold">Your voice</h2>
           {!voice ? (
-            <p className="mt-1 text-sm text-[var(--color-muted)]">Learning how you write…</p>
+            graphFailed ? (
+              <p className="mt-1 text-sm text-[var(--color-ember-deep)]">Voice profile unavailable. Use Try again on the knowledge graph.</p>
+            ) : (
+              <p className="mt-1 text-sm text-[var(--color-muted)]">Learning how you write…</p>
+            )
           ) : (
             <div className="mt-2 text-[13px]">
               <p>Avg bullet <strong>{voice.avg_words} words</strong> · <strong>{Math.round(voice.metric_density * 100)}%</strong> carry a metric · <strong>{voice.top_verbs.slice(0, 3).map((v) => v.verb).join(", ") || "none"}</strong> open most lines.</p>
@@ -127,7 +170,8 @@ export default function CareerPage() {
 
       {questions ? (
         <section className="card p-5" aria-label="Deep intake">
-          <h2 className="font-bold">Deep intake: answer these and every item gets specific</h2>
+          <h2 className="font-bold">Deep intake: questions worth answering in your resume</h2>
+          <p className="mt-1 text-xs text-[var(--color-muted)]">There is no answer box here on purpose: answer by adding the specifics to your bullets in the <Link href="/editor" className="font-semibold underline underline-offset-2">editor</Link>, then re-run this to see what is left.</p>
           <ul className="mt-2 space-y-2 text-[13px]">
             {questions.map((q, i) => (
               <li key={i} className="rounded-xl bg-[var(--color-paper)] p-2.5">
@@ -163,12 +207,24 @@ export default function CareerPage() {
           <ul className="mt-2 space-y-2 text-[13px]">
             {trails.map((t, i) => (
               <li key={i} className="rounded-xl bg-[var(--color-paper)] p-2.5">
-                <strong>{t.network}{t.handle ? `: ${t.handle}` : ""}</strong>
+                <strong>
+                  {t.url ? (
+                    <a href={t.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">{t.network}{t.handle ? `: ${t.handle}` : ""}</a>
+                  ) : (
+                    <>{t.network}{t.handle ? `: ${t.handle}` : ""}</>
+                  )}
+                </strong>
                 {t.note ? <span className="block text-xs">{t.note}</span> : null}
                 {t.repos.slice(0, 5).map((r) => (
-                  <span key={r.url || r.name} className="mr-1 mt-1 inline-block text-xs">
-                    <Icon name="star" fill />{r.stars} {r.name}{r.language ? ` (${r.language})` : ""}
-                  </span>
+                  r.url ? (
+                    <a key={r.url || r.name} href={r.url} target="_blank" rel="noreferrer" className="mr-1 mt-1 inline-block text-xs underline underline-offset-2">
+                      <Icon name="star" fill />{r.stars} {r.name}{r.language ? ` (${r.language})` : ""}
+                    </a>
+                  ) : (
+                    <span key={r.url || r.name} className="mr-1 mt-1 inline-block text-xs">
+                      <Icon name="star" fill />{r.stars} {r.name}{r.language ? ` (${r.language})` : ""}
+                    </span>
+                  )
                 ))}
                 {t.checklist.map((c, j) => <span key={j} className="block text-xs text-[var(--color-muted)]"><Icon name="arrow_forward" /> {c}</span>)}
               </li>

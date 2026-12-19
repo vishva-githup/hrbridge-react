@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 
+import { FooterNav } from "@/components/FooterNav";
+
 /**
  * Slim footer: brand line, legal links, copyright. Navigation lives in the
  * header and in the pages themselves — the footer is not a sitemap.
@@ -17,7 +19,8 @@ export default function FooterBlock() {
           </p>
         </div>
         <div className="flex flex-col items-start gap-3 sm:items-end">
-          <p className="flex gap-5 text-sm">
+          <p className="flex flex-wrap gap-5 text-sm">
+            <FooterNav />
             <Link href="/privacy" className="text-muted-foreground transition-colors hover:text-foreground">
               Privacy
             </Link>

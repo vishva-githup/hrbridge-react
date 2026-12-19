@@ -31,10 +31,13 @@ export default function ShareStoryPage() {
   const [changesText, setChangesText] = useState("");
   const [tipsText, setTipsText] = useState("");
   const [includeResume, setIncludeResume] = useState(true);
+  const [includeJd, setIncludeJd] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [formats, setFormats] = useState<FormatInfo[]>([]);
   const [themes, setThemes] = useState<ThemeInfo[]>([]);
+  const [listsFailed, setListsFailed] = useState(false);
+  const [listsTick, setListsTick] = useState(0);
   const [formatId, setFormatId] = useState(() => peekFormatChoice() ?? "bridge");
   const [themeId, setThemeId] = useState("hrbridge");
   const [outcomeGroupRef, onOutcomeKeys, outcomeTabIndex] = useRovingRadio(
@@ -47,21 +50,30 @@ export default function ShareStoryPage() {
     if (!authed) return;
     let active = true;
     void (async () => {
-      try {
-        const [f, t] = await Promise.all([api.formats(), api.themes()]);
-        if (!active) return;
-        setFormats(f.formats);
-        setThemes(t.themes);
+      const [fR, tR] = await Promise.allSettled([api.formats(), api.themes()]);
+      if (!active) return;
+      let failed = false;
+      if (fR.status === "fulfilled") {
+        setFormats(fR.value.formats);
         const peeked = peekFormatChoice();
-        if (peeked && f.formats.some((format) => format.id === peeked)) setFormatId(peeked);
-      } catch {
-        /* selects fall back to text inputs worth of defaults */
-      }
+        if (peeked && fR.value.formats.some((format) => format.id === peeked)) {
+          setFormatId(peeked);
+        } else {
+          // Keep state and the visible option in agreement: an unknown
+          // default must sync to a real format instead of publishing blind.
+          setFormatId((prev) => (fR.value.formats.some((format) => format.id === prev) ? prev : (fR.value.formats[0]?.id ?? "")));
+        }
+      } else failed = true;
+      if (tR.status === "fulfilled") {
+        setThemes(tR.value.themes);
+        setThemeId((prev) => (tR.value.themes.some((theme) => theme.id === prev) ? prev : (tR.value.themes[0]?.id ?? "")));
+      } else failed = true;
+      setListsFailed(failed);
     })();
     return () => {
       active = false;
     };
-  }, [authed]);
+  }, [authed, listsTick]);
 
   const signedIn = typeof window !== "undefined" && Boolean(getToken());
 
@@ -74,14 +86,15 @@ export default function ShareStoryPage() {
       const out = await api.community.publish({
         company,
         role,
-        job_description: local?.jd ?? "",
+        job_description: includeJd ? (local?.jd ?? "") : "",
+        include_jd: includeJd,
         outcome,
         story: story.trim(),
         changes,
         tips,
         resume: includeResume && local?.resume ? local.resume : {},
-        format_id: formats.length > 0 && !formats.some((f) => f.id === formatId) ? "" : formatId,
-        theme_id: themeId,
+        format_id: formats.some((f) => f.id === formatId) ? formatId : "",
+        theme_id: themes.some((t) => t.id === themeId) ? themeId : "",
       });
       router.push("/community");
       void out;
@@ -114,7 +127,7 @@ export default function ShareStoryPage() {
         <div className="card space-y-2 p-5" role="note">
           <p className="text-sm font-semibold">Sign in to publish.</p>
           <p className="text-sm text-[var(--color-muted)]">
-            Stories are tied to your account so only you can delete them. Reading stays open to everyone.
+            Stories are tied to your account so only you can delete them. Reading needs a free account too.
           </p>
           <div className="flex gap-2">
             <Link href="/login" className="btn-primary px-4 py-2 text-sm">Log in</Link>
@@ -194,7 +207,7 @@ export default function ShareStoryPage() {
                 ))}
               </select>
             ) : (
-              <input value={formatId} onChange={(e) => setFormatId(e.target.value)} placeholder="bridge" className="field-input mt-1" />
+              <span className="mt-1 block text-xs text-[var(--color-muted)]">Unavailable right now. Your story can still publish without a format.</span>
             )}
           </label>
           <label className="block text-xs font-semibold">
@@ -206,10 +219,16 @@ export default function ShareStoryPage() {
                 ))}
               </select>
             ) : (
-              <input value={themeId} onChange={(e) => setThemeId(e.target.value)} placeholder="hrbridge" className="field-input mt-1" />
+              <span className="mt-1 block text-xs text-[var(--color-muted)]">Unavailable right now.</span>
             )}
           </label>
         </div>
+        {listsFailed ? (
+          <p role="alert" className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-ember-deep)]">
+            <span>Format/theme lists could not be loaded. Publishing still works without them.</span>
+            <button type="button" onClick={() => setListsTick((t) => t + 1)} className="btn-secondary min-h-[44px] px-3 py-1.5 text-xs">Try again</button>
+          </p>
+        ) : null}
         <label className="flex items-start gap-2 text-xs">
           <input
             type="checkbox"
@@ -220,6 +239,18 @@ export default function ShareStoryPage() {
           <span>
             <strong>Attach my current resume snapshot</strong> (recommended). It publishes redacted.
             Skills and structure stay, name/email/phone/location/links are stripped.
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={includeJd}
+            onChange={(e) => setIncludeJd(e.target.checked)}
+            className="mt-0.5"
+          />
+          <span>
+            <strong>Include the job post</strong> from your working copy. Untick
+            it to publish the story without the JD text.
           </span>
         </label>
         {error ? <p role="alert" className="text-sm text-[var(--color-ember-deep)]">{error}</p> : null}

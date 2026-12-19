@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { UI_SPRING } from "@/lib/motion";
 
-import { api, getToken, setToken, type User } from "@/lib/api";
+import { api, bindWorkspaceToUser, getToken, setToken, type User } from "@/lib/api";
 import { Icon } from "@/components/Icon";
 
 /** House spring lives in lib/motion so every surface settles the same way. */
@@ -52,10 +52,19 @@ export function StepperHeader() {
       }
       // A 401 here means the session is gone server-side: drop the token
       // too, so no surface can disagree about signed-in state again.
-      void api.auth.me().then((u) => active && setUser(u)).catch(() => {
+      void api.auth.me().then((u) => {
+        if (!active) return;
+        // Bind before any account surface reads browser state. Legacy keys
+        // become mirrors for this user only; other users' namespaces stay hidden.
+        bindWorkspaceToUser(u.id);
+        setUser(u);
+      }).catch((err: unknown) => {
         if (!active) return;
         setUser(null);
-        setToken("");
+        // Only a dead token clears. A transient failure must not sign the
+        // user out of the header (or lose their session) on a network blip.
+        const msg = err instanceof Error ? err.message : "";
+        if (/sign in|unauthorized|401|403/i.test(msg)) setToken("");
       });
     });
     return () => {
@@ -64,10 +73,31 @@ export function StepperHeader() {
     };
   }, [pathname]);
 
-  const signOut = () => {
-    void api.auth.logout().catch(() => undefined);
+  // Settings name/email changes dispatch this so the header identity updates
+  // immediately instead of lingering until the next navigation.
+  useEffect(() => {
+    const onChanged = () => {
+      if (!getToken()) return;
+      void api.auth.me().then((u) => setUser(u)).catch(() => undefined);
+    };
+    window.addEventListener("hrbridge:user-changed", onChanged);
+    return () => window.removeEventListener("hrbridge:user-changed", onChanged);
+  }, []);
+
+  const signOut = async () => {
+    let serverEnded = true;
+    try {
+      await api.auth.logout();
+    } catch {
+      serverEnded = false;
+    }
+    // Clearing the token also hides this account's working/device/tracker/
+    // editor mirrors. The namespaced work is preserved for the next sign-in.
     setToken("");
     setUser(null);
+    if (!serverEnded) {
+      window.alert("Signed out on this device. The server could not be reached to end the session there; other signed-in devices stay signed in.");
+    }
     router.push("/");
   };
 

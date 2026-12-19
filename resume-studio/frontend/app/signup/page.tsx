@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
-import { api, getToken, setToken } from "@/lib/api";
+import { api, bindWorkspaceToUser, getToken, loadLocal, setToken } from "@/lib/api";
+import { hasResumeContent } from "@/lib/sample";
 import { Icon } from "@/components/Icon";
 
 function SignupForm() {
@@ -26,7 +27,15 @@ function SignupForm() {
     let active = true;
     void api.auth.me().then(
       () => active && router.replace(next),
-      () => active && setToken(""),
+      // Only a dead token clears. A transient network failure proves
+      // nothing: keep the session and head to the destination, whose own
+      // gate applies the same rule.
+      (err: unknown) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : "";
+        if (/sign in|unauthorized|401|403/i.test(msg)) setToken("");
+        else router.replace(next);
+      },
     );
     return () => {
       active = false;
@@ -38,8 +47,37 @@ function SignupForm() {
     setBusy(true);
     setError(null);
     try {
-      await api.auth.signup(name.trim(), email.trim(), password);
-      router.push(`/login?fresh=1&next=${encodeURIComponent(next)}`);
+      const res = await api.auth.signup(name.trim(), email.trim(), password);
+      // Signup returns a session token: sign the user straight in instead
+      // of bouncing them through the login form they just filled.
+      if (!setToken(res.token) || !getToken()) {
+        setError("Your browser is blocking saved sign-in storage (private mode?). Allow storage for this site, then sign in. Your account was created; sign in with the same email and password.");
+        return;
+      }
+      const bound = bindWorkspaceToUser(res.user.id);
+      if (!bound.ok) {
+        setError(bound.error ?? "Your account was created, but this browser workspace could not be bound to it.");
+        return;
+      }
+      if (params.get("next")) {
+        router.push(next);
+        return;
+      }
+      if (hasResumeContent(loadLocal().resume)) {
+        router.push(next);
+        return;
+      }
+      const settled = await Promise.allSettled([api.profile.get(), api.library.list()]);
+      const profile = settled[0].status === "fulfilled" ? settled[0].value : null;
+      const library = settled[1].status === "fulfilled" ? settled[1].value : [];
+      const uncertain = settled.some((s) => s.status === "rejected");
+      const hasServerContent =
+        (library?.length ?? 0) > 0 ||
+        Boolean(profile && (profile.phone?.trim() || profile.location?.trim() || profile.summary?.trim() ||
+          (profile.skills?.length ?? 0) > 0 || (profile.experience?.length ?? 0) > 0));
+      // A failed probe proves nothing about emptiness: uncertain users land
+      // on the dashboard, never intake as if brand new.
+      router.push(hasServerContent || uncertain ? next : "/upload");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign up failed");
     } finally {
@@ -55,7 +93,7 @@ function SignupForm() {
         <p className="chip" style={{ background: "var(--color-pine-deep)", color: "#fff" }}>HRBridge account</p>
         <h1 className="mt-2 font-[family-name:var(--font-display)] text-2xl font-bold tracking-tight sm:text-3xl">Save every resume</h1>
         <p className="mt-1 text-sm text-[var(--color-muted)]">
-          One account, many resumes. A tailored copy per job, reopenable any time. Passwords are salted + hashed; only a token hash ever leaves your browser.
+          One account, many resumes you explicitly save. Your password is sent to the server over your connection and stored only as a salted hash.
         </p>
       </div>
       {error ? (
@@ -94,7 +132,10 @@ function SignupForm() {
           {busy ? "Creating…" : <>Create account <Icon name="arrow_forward" /></>}
         </button>
         <p className="text-center text-sm text-[var(--color-muted)]">
-          Already registered? <Link href="/login" className="font-semibold underline underline-offset-2">Sign in</Link>
+          Already registered? <Link href={params.get("next") ? `/login?next=${encodeURIComponent(next)}` : "/login"} className="font-semibold underline underline-offset-2">Sign in</Link>
+        </p>
+        <p className="text-center text-xs leading-relaxed text-[var(--color-muted)]">
+          Forgot your password? Self-service reset is not available yet. Contact the site administrator for help.
         </p>
       </form>
     </div>

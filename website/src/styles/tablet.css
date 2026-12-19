@@ -4,38 +4,37 @@
    Order in this file: Header/Footer, Home, Jobs, Blog, Popup
    ===================================================================== */
 @media (max-width: 1024px) {
-
   /* ---------- HEADER (menu becomes a hamburger) ---------- */
-  .header-inner { padding: 8px 20px; }
+  .header-inner { padding: 8px 20px;}
   .logo img { height: 62px; }
-  .burger { display: flex; }
-  .nav { display: none; position: absolute; top: 100%; left: 0; right: 0; flex-direction: column; gap: 14px; padding: 16px 24px 24px; background: #fff; box-shadow: 0 10px 20px rgba(0, 0, 0, .1); }
+  .burger { display: flex;}
+  .nav { display: none; position: absolute; top: 100%; left: 0; right: 0; flex-direction: column; gap: 14px; padding: 16px 24px 24px; background: #fff; box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1); }
   .nav.open { display: flex; }
 
   /* ---------- FOOTER ---------- */
-  .footer-grid { grid-template-columns: 1fr 1fr; }
+  .footer-grid { grid-template-columns: 1fr 1fr;}
   .footer-map { grid-column: 1 / -1; height: 260px; }
 
   /* ---------- HOME: hero ---------- */
   .hero-grid { grid-template-columns: 1fr; gap: 30px; }
-  .decor-hero { width: 120px; opacity: .35; }
+  .decor-hero { width: 120px; opacity: 0.35; }
   .strip { grid-template-columns: 1fr 1fr; }
   .strip li:nth-child(3)::before { display: none; }
 
   /* ---------- HOME: about ---------- */
   .about { border-radius: 60px 0 120px 0; padding: 70px 0 60px; }
   .badge { margin-right: 0; }
-  .decor-about { width: 200px; opacity: .6; }
+  .decor-about { width: 200px; opacity: 0.6; }
 
   /* ---------- HOME: why / mandate ---------- */
   .why-grid, .mandate-grid { grid-template-columns: 1fr; }
-  .why-photo { min-height: 280px; max-height: 360px; }
+  .why-photo { min-height: 400px; max-height: 450px; }
   .mandate-photo-wrap { justify-content: flex-start; padding-right: 0; }
   .mandate-dot { display: none; }
   .mandate-photo { max-width: 100%; }
 
   /* ---------- HOME: problems (2 cards per row, last one centred) ---------- */
-  .decor-problems { opacity: .5; width: 180px; }
+  .decor-problems { opacity: 0.5; width: 180px; }
   .problem-grid { grid-template-columns: repeat(2, 1fr); }
   .problem-card, .problem-card:nth-child(4), .problem-card:nth-child(5) { grid-column: auto; }
   .problem-card:nth-child(5) { grid-column: 1 / -1; width: calc(50% - 10px); justify-self: center; }
@@ -44,14 +43,14 @@
   .industries-box { padding: 56px 20px 60px; }
   .blue-cards { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
   .arch-grid { grid-template-columns: 1fr; }
-  .decor-arch { opacity: .35; }
+  .decor-arch { opacity: 0.35; }
 
   /* ---------- HOME: engagement, evaluation, market ---------- */
-  .decor-engagement { opacity: .4; width: 200px; }
+  .decor-engagement { opacity: 0.4; width: 200px; }
   .eval-grid { grid-template-columns: 1fr; gap: 30px; }
-  .decor-eval { opacity: .25; }
+  .decor-eval { opacity: 0.25; }
   .market-grid { grid-template-columns: repeat(2, 1fr); }
-  .decor-market-a, .decor-market-b { opacity: .5; width: 150px; }
+  .decor-market-a, .decor-market-b { opacity: 0.5; width: 150px; }
 
   /* ---------- HOME: working with, beyond, faq ---------- */
   .working-grid, .beyond-grid { grid-template-columns: 1fr; }
@@ -78,4 +77,78 @@
 
   /* ---------- RESUME STUDIO LINK (merge): Apply popup, first screen ---------- */
   .choice-card { padding: 16px; }
+}
+
+/* =====================================================================
+   TABLET FIXES (701px - 1024px only; desktop and phones are not affected)
+   ===================================================================== */
+@media (min-width: 701px) and (max-width: 1024px) {
+  /* text always stays above the decorative shapes */
+  .section > .container, .about > .container, .mandate > .container { position: relative; z-index: 1; }
+
+  /* ---------- HERO: full-width, left-aligned heading ---------- */
+  .hero { position: relative; }
+  .hero-grid { position: relative; z-index: 1; }
+  .hero-left { text-align: left; padding-top: 8px; }
+  .hero-title { font-family: var(--font-heading); font-weight: 400; }
+  .hero-chip { font-size: 6.1vw; }
+  .hero-line { font-size: 5.1vw; letter-spacing: 1px; white-space: nowrap; }
+  .hero-right { width: 100%; }
+  .decor-hero { right: -35px; top: 0; width: 17vw; opacity: 1; }
+
+  /* 4 points in one line */
+  .strip { position: relative; z-index: 1; grid-template-columns: repeat(4, 1fr); font-size: 13px; }
+  .strip li { display: grid; place-items: center; padding: 28px 8px; }
+  .strip li:nth-child(3)::before { display: block; }
+
+  .float-side { top: auto; bottom: 90px; }
+
+  /* ---------- ABOUT: background shape ---------- */
+  .decor-about { right: 0; top: 0; width: 230px; opacity: 1; }
+
+  /* ---------- WHY HIRING BREAKS: taller, equal boxes ---------- */
+  .why-photo { height: 450px; }
+  .why-boxes { grid-auto-rows: 1fr; }
+  .why-box { min-height: 140px; }
+
+  /* ---------- MANDATE: content and photo side by side ---------- */
+  .mandate-grid { grid-template-columns: 1.1fr 1fr; gap: 20px; }
+  .mandate-photo-wrap { justify-content: flex-end; }
+  .mandate-photo { max-width: 100%;}
+  .mandate .num-list li { font-size: 15px; gap: 10px; }
+  .decor-mandate-a { top: -12px; width: 85px; opacity: 1; }
+
+  /* ---------- HIRING PROBLEMS: background shape ---------- */
+  .decor-problems { left: 0; top: 52%; width: 220px; opacity: 1; }
+
+  /* ---------- INDUSTRIES / COMPLEXITY ---------- */
+  .industry-info { align-items: start; }
+  .industry-info h3 { font-size: 20px; }
+  .blue-cards { grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .blue-card { min-height: 0; padding: 30px 18px 90px; }
+  .blue-card h3 { font-size: 20px; }
+  .blue-card ul { font-size: 14px; }
+
+  /* ---------- SEARCH ARCHITECTURE: 2 columns like desktop ---------- */
+  .arch-grid { grid-template-columns: 1fr 1fr; gap: 18px 14px; }
+  .arch-box { gap: 10px; padding: 6px 10px; }
+  .arch-box img { width: 38%; height: 110px; }
+  .arch-box > :not(img) { flex: 1; min-width: 0; }
+  .arch-n { font-size: 35px; font-weight: 600; margin-bottom: 4px; }
+  .arch-box h3 { font-size: 18px; font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere; }
+  .arch-box p { font-size: 16px; line-height: 1.9; }
+
+  /* ---------- MARKET: less space at the bottom of each box ---------- */
+  .market-card { min-height: 0; padding: 22px 18px 16px; }
+
+  /* ---------- WORKING WITH: photo and accordion side by side ---------- */
+  .working-grid { grid-template-columns: 1fr 1fr; }
+  .working-photo { height: 100%; min-height: 340px; object-fit: cover; }
+
+  /* ---------- BEYOND: points and photo side by side ---------- */
+  .beyond-grid { grid-template-columns: 1.05fr 1fr; }
+  .beyond-list { padding: 24px 18px; }
+  .beyond-list .num-list li { font-size: 15px; gap: 10px; }
+
+  
 }

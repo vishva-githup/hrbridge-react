@@ -13,6 +13,9 @@ export default function AdminProvidersPage() {
   const [drafts, setDrafts] = useState<Record<string, { api_key: string; model: string; base_url: string; enabled: boolean }>>({});
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [loadedOnce, setLoadedOnce] = useState(false);
+  const [saving, setSaving] = useState<Record<string, boolean>>({});
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -30,22 +33,26 @@ export default function AdminProvidersPage() {
           const d: Record<string, { api_key: string; model: string; base_url: string; enabled: boolean }> = {};
           for (const p of r.providers) d[p.provider] = { api_key: "", model: p.model, base_url: p.base_url, enabled: p.enabled };
           setDrafts(d);
+          setLoadedOnce(true);
+          setError(null);
         });
       })
       .catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Load failed"));
     return () => {
       active = false;
     };
-  }, []);
+  }, [tick]);
 
-  const save = async (provider: string) => {
+  const save = async (provider: string, clearKey = false) => {
     const d = drafts[provider];
-    if (!d) return;
+    if (!d || saving[provider]) return;
+    if (clearKey && !window.confirm(`Clear the stored API key for ${provider}? Users will fall back to built-in rules until a new key is saved.`)) return;
+    setSaving((s) => ({ ...s, [provider]: true }));
     setError(null);
     setSaved(null);
     try {
       const out = await api.admin.updateProvider(provider, {
-        api_key: d.api_key === "" ? undefined : d.api_key,
+        api_key: clearKey ? null : d.api_key === "" ? undefined : d.api_key,
         model: d.model,
         base_url: d.base_url,
         enabled: d.enabled,
@@ -56,10 +63,12 @@ export default function AdminProvidersPage() {
       setTimeout(() => setSaved(null), 2500);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed");
+    } finally {
+      setSaving((s) => ({ ...s, [provider]: false }));
     }
   };
 
-  if (error || (me && !me.is_admin)) {
+  if ((error && !me) || (me && !me.is_admin)) {
     return (
       <div className="mx-auto max-w-xl space-y-5">
         <AdminTabs />
@@ -77,8 +86,19 @@ export default function AdminProvidersPage() {
         accent="ink"
       />
       <AdminTabs />
-      {error ? <p role="alert" className="text-sm text-[var(--color-ember-deep)]">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-ember-deep)]">
+          <span>{error}</span>
+          {!loadedOnce ? <button type="button" onClick={() => { setError(null); setTick((t) => t + 1); }} className="btn-secondary min-h-[44px] px-3 py-1.5 text-xs">Try again</button> : null}
+        </p>
+      ) : null}
       {saved ? <p role="status" className="text-sm font-semibold text-[var(--color-pine-deep)]"><Icon name="check" /> {saved} saved.</p> : null}
+      {!loadedOnce && !error ? (
+        <div className="grid gap-4 md:grid-cols-2" aria-busy="true" aria-label="Loading providers">
+          <div className="card h-48 animate-pulse" />
+          <div className="card h-48 animate-pulse" />
+        </div>
+      ) : null}
       <div className="grid gap-4 md:grid-cols-2">
         {providers.map((p) => {
           const d = drafts[p.provider] ?? { api_key: "", model: "", base_url: "", enabled: false };
@@ -132,7 +152,12 @@ export default function AdminProvidersPage() {
                   />
                 </label>
               </div>
-              <button onClick={() => void save(p.provider)} className="btn-primary px-4 py-2 text-sm">Save {p.provider}</button>
+              <div className="flex flex-wrap gap-2">
+                <button onClick={() => void save(p.provider)} disabled={Boolean(saving[p.provider])} className="btn-primary px-4 py-2 text-sm disabled:opacity-50">{saving[p.provider] ? "Saving…" : `Save ${p.provider}`}</button>
+                {p.configured ? (
+                  <button onClick={() => void save(p.provider, true)} disabled={Boolean(saving[p.provider])} className="btn-secondary px-4 py-2 text-sm text-[var(--color-ember-deep)] disabled:opacity-50">Clear stored key</button>
+                ) : null}
+              </div>
             </section>
           );
         })}

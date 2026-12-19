@@ -1,7 +1,20 @@
 import type { AISettings, FormatRecipe, KnownNetwork, MemoryKind, Profile, Resume, TrackerStage } from "./api-types";
 
 export const KNOWN_NETWORKS: KnownNetwork[] = [
+  // Professional + academic proof first: the links recruiters actually open.
+  { id: "LinkedIn", label: "LinkedIn", domain: "linkedin.com", placeholder: "username or linkedin.com/in/username" },
   { id: "GitHub", label: "GitHub", domain: "github.com", placeholder: "username or github.com/username" },
+  { id: "Portfolio", label: "Portfolio / Website", domain: "", placeholder: "https://yourportfolio.com" },
+  { id: "Google Scholar", label: "Google Scholar", domain: "scholar.google.com", placeholder: "Scholar user ID or profile URL" },
+  { id: "ORCID", label: "ORCID", domain: "orcid.org", placeholder: "0000-0002-1825-0097" },
+  // Social + video.
+  { id: "YouTube", label: "YouTube", domain: "youtube.com", placeholder: "@channel or youtube.com/@channel" },
+  { id: "Instagram", label: "Instagram", domain: "instagram.com", placeholder: "username or instagram.com/username" },
+  { id: "TikTok", label: "TikTok", domain: "tiktok.com", placeholder: "@username or tiktok.com/@username" },
+  { id: "Snapchat", label: "Snapchat", domain: "snapchat.com", placeholder: "@username or snapchat.com/add/username" },
+  { id: "X", label: "X", domain: "x.com", placeholder: "username or x.com/username" },
+  { id: "Facebook", label: "Facebook", domain: "facebook.com", placeholder: "username or facebook.com/username" },
+  // Coding proof.
   { id: "LeetCode", label: "LeetCode", domain: "leetcode.com", placeholder: "username or leetcode.com/u/username" },
   { id: "HackerRank", label: "HackerRank", domain: "hackerrank.com", placeholder: "username or hackerrank.com/profile/username" },
   { id: "CodeChef", label: "CodeChef", domain: "codechef.com", placeholder: "username" },
@@ -9,13 +22,9 @@ export const KNOWN_NETWORKS: KnownNetwork[] = [
   { id: "Kaggle", label: "Kaggle", domain: "kaggle.com", placeholder: "username" },
   { id: "Stack Overflow", label: "Stack Overflow", domain: "stackoverflow.com", placeholder: "user id or profile URL" },
   { id: "GitLab", label: "GitLab", domain: "gitlab.com", placeholder: "username" },
+  // Creative portfolios.
   { id: "Dribbble", label: "Dribbble", domain: "dribbble.com", placeholder: "username (designers)" },
   { id: "Behance", label: "Behance", domain: "behance.net", placeholder: "username (designers)" },
-  { id: "YouTube", label: "YouTube", domain: "youtube.com", placeholder: "@channel or youtube.com/@channel" },
-  { id: "Instagram", label: "Instagram", domain: "instagram.com", placeholder: "username or instagram.com/username" },
-  { id: "Facebook", label: "Facebook", domain: "facebook.com", placeholder: "username or facebook.com/username" },
-  { id: "TikTok", label: "TikTok", domain: "tiktok.com", placeholder: "@username or tiktok.com/@username" },
-  { id: "X", label: "X", domain: "x.com", placeholder: "username or x.com/username" },
   { id: "Other", label: "Other", domain: "", placeholder: "paste the full URL" },
 ];
 
@@ -26,9 +35,16 @@ export function profileUrl(network: string, value: string): string {
   if (/^https?:\/\//i.test(clean)) return clean;
   const known = KNOWN_NETWORKS.find((n) => n.id === network);
   if (!known || !known.domain) return clean.startsWith("www.") ? `https://${clean}` : clean;
-  const handle = clean.replace(/^@/, "").replace(/^https?:\/\//i, "").replace(new RegExp(`^${known.domain.replace(".", "\\.")}/`, "i"), "");
-  const path = handle.replace(/^\/+/, "");
-  return path ? `https://${known.domain}/${path}` : "";
+  const handle = clean.replace(/^@/, "").replace(/^https?:\/\//i, "").replace(new RegExp(`^(www\\.)?${known.domain.replace(".", "\\.")}/`, "i"), "");
+  let path = handle.replace(/^\/+/, "");
+  if (!path) return "";
+  // Networks whose bare handle is not the profile path need their prefix:
+  // a LinkedIn username lives under /in/, Snapchat under /add/, and a
+  // Scholar user ID under /citations?user=.
+  if (known.id === "Snapchat" && !/^add\//i.test(path)) path = `add/${path}`;
+  else if (known.id === "LinkedIn" && !/^(in|company|school|pub|showcase)\//i.test(path)) path = `in/${path}`;
+  else if (known.id === "Google Scholar" && !/^citations\/?(\?|$)/i.test(path)) path = `citations?user=${path}`;
+  return `https://${known.domain}/${path}`;
 }
 
 export const blankResume = (): Resume => ({
@@ -50,6 +66,7 @@ export const blankResume = (): Resume => ({
   languages: [],
   google_scholar: "",
   orcid: "",
+  photo: "",
   profiles: [],
   raw_text: "",
   sections_found: [],
@@ -104,12 +121,22 @@ export function normalizeResume(input: Partial<Resume> | null | undefined): Resu
         .map((p) => ({ network: p.network ?? "", handle: p.handle ?? "", url: p.url ?? "" }))
         .slice(0, 12)
     : [];
+  const experience = Array.isArray(input.experience)
+    ? input.experience.map((j) => ({
+        title: j?.title ?? "",
+        company: j?.company ?? "",
+        dates: j?.dates ?? "",
+        bullets: Array.isArray(j?.bullets) ? j.bullets.map((b) => String(b ?? "")) : [],
+        list_style: (j as { list_style?: string })?.list_style === "numbers" ? "numbers" as const : "bullets" as const,
+      }))
+    : [];
   return {
     ...base,
     ...input,
+    experience,
     profiles,
+    photo: typeof input.photo === "string" ? input.photo : "",
     skills: Array.isArray(input.skills) ? input.skills : [],
-    experience: Array.isArray(input.experience) ? input.experience : [],
     education: Array.isArray(input.education) ? input.education : [],
     projects: Array.isArray(input.projects) ? input.projects : [],
     publications: Array.isArray(input.publications) ? input.publications : [],

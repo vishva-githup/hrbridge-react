@@ -50,14 +50,22 @@ export const SAMPLE_RESUME: Resume = {
   profiles: [{ network: "GitHub", handle: "asha-sharma", url: "https://github.com/asha-sharma" }],
 } as Resume;
 
-/** A blank draft is not content — empty name, no skills, no experience. */
+/** A blank draft is not content — every section counts, checked substantively
+ * (an array of empty strings from a blank add is still blank). */
 export function hasResumeContent(resume: Resume | null | undefined): resume is Resume {
   if (!resume) return false;
+  const text = (s?: string | null) => Boolean(s?.trim());
+  const list = (arr?: string[] | null) => (arr ?? []).some((s) => text(s));
   return Boolean(
-    resume.name?.trim() ||
-    resume.summary?.trim() ||
-    (resume.skills?.length ?? 0) > 0 ||
-    (resume.experience?.length ?? 0) > 0,
+    text(resume.name) || text(resume.email) || text(resume.phone) || text(resume.location) ||
+    text(resume.linkedin) || text(resume.website) || text(resume.summary) ||
+    list(resume.skills) ||
+    (resume.experience ?? []).some((j) => text(j.title) || text(j.company) || (j.bullets ?? []).some((b) => text(b))) ||
+    (resume.education ?? []).some((e) => text(e.degree) || text(e.school)) ||
+    (resume.projects ?? []).some((p) => text(p.name) || text(p.detail)) ||
+    (resume.publications ?? []).some((p) => text(p.title) || text(p.venue)) ||
+    list(resume.certifications) || list(resume.courses) || list(resume.awards) || list(resume.languages) ||
+    (resume.profiles ?? []).some((p) => text(p.handle) || text(p.url)),
   );
 }
 
@@ -70,12 +78,37 @@ export function resumeFingerprint(resume: Resume): string {
   return hash.toString(36);
 }
 
-/** True when the resume is the built-in sample byte-for-byte. Sample content
- * showcases formats; it must never count as the user's own progress. */
+/** Canonical substantive projection for sample detection. Saved data passes
+ * through normalizeResume (which adds photo/list_style/etc.), so a raw
+ * byte fingerprint could never match a saved sample. Comparing only the
+ * substantive fields, in fixed order, with markup stripped, matches the
+ * sample however it was round-tripped. */
+function sampleKey(r: Resume): string {
+  const plain = (s?: string | null) => (s ?? "").replace(/<[^>]*>/g, "").trim();
+  const strings = (arr?: string[] | null) => (arr ?? []).map(plain).filter(Boolean);
+  return JSON.stringify({
+    name: plain(r.name), email: plain(r.email), phone: plain(r.phone), location: plain(r.location),
+    linkedin: plain(r.linkedin), summary: plain(r.summary),
+    skills: strings(r.skills),
+    experience: (r.experience ?? []).map((j) => ({
+      t: plain(j.title), c: plain(j.company), d: plain(j.dates), b: strings(j.bullets),
+    })),
+    education: (r.education ?? []).map((e) => ({ t: plain(e.degree), c: plain(e.school), d: plain(e.dates) })),
+    projects: (r.projects ?? []).map((p) => ({ n: plain(p.name), d: plain(p.detail) })),
+    publications: (r.publications ?? []).map((p) => ({ t: plain(p.title), v: plain(p.venue), y: plain(p.year), u: plain(p.url) })),
+    certifications: strings(r.certifications), courses: strings(r.courses),
+    awards: strings(r.awards), languages: strings(r.languages),
+    profiles: (r.profiles ?? []).map((p) => ({ n: p.network ?? "", h: plain(p.handle), u: plain(p.url) })),
+  });
+}
+
+/** True when the resume is the built-in sample, however it was saved or
+ * normalized. Sample content showcases formats; it must never count as the
+ * user's own progress. */
 export function isSampleResume(resume: Resume | null | undefined): boolean {
   if (!resume) return false;
   try {
-    return resumeFingerprint(resume) === resumeFingerprint(SAMPLE_RESUME);
+    return sampleKey(resume) === sampleKey(SAMPLE_RESUME);
   } catch {
     return false;
   }

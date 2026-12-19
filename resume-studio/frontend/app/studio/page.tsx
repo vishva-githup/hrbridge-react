@@ -61,6 +61,8 @@ export default function StudioPage() {
   const [career, setCareer] = useState("general");
   const [careers, setCareers] = useState<Record<string, string>>({});
   const [formats, setFormats] = useState<FormatInfo[]>([]);
+  const [listsFailed, setListsFailed] = useState(false);
+  const [listsTick, setListsTick] = useState(0);
   const [startingFrom, setStartingFrom] = useState<string | null>(null);
   const [loadingRecipe, setLoadingRecipe] = useState(false);
   const [themes, setThemes] = useState<ThemeInfo[]>([]);
@@ -83,8 +85,14 @@ export default function StudioPage() {
     let active = true;
     void api
       .render(resume, "harvard", themeId, null, "", recipe)
-      .then((r) => active && setHtml(r.html))
-      .catch((err: unknown) => active && setError(err instanceof Error ? err.message : "Preview failed"));
+      .then((r) => { if (!active) return; setHtml(r.html); setError(null); })
+      .catch((err: unknown) => {
+        if (!active) return;
+        // Clear stale HTML: the old recipe's preview must not sit labelled
+        // as the current recipe after a failed render.
+        setHtml("");
+        setError(err instanceof Error ? err.message : "Preview failed");
+      });
     return () => {
       active = false;
     };
@@ -100,14 +108,15 @@ export default function StudioPage() {
         setFormats(f.formats);
         setCareers(f.careers ?? {});
         setThemes(t.themes);
+        setListsFailed(false);
       } catch {
-        /* lists are conveniences — the recipe editor works without them */
+        if (active) setListsFailed(true);
       }
     })();
     return () => {
       active = false;
     };
-  }, [authed]);
+  }, [authed, listsTick]);
 
   const startFrom = async (formatId: string) => {
     if (!formatId) return;
@@ -161,6 +170,11 @@ export default function StudioPage() {
   };
 
   const toggleSection = (key: string) => {
+    if (recipe.order.includes(key) && recipe.order.length <= 1) {
+      setError("A format needs at least one section. Add another section before removing this one.");
+      return;
+    }
+    setError(null);
     const order = recipe.order.includes(key)
       ? recipe.order.filter((k) => k !== key)
       : [...recipe.order, key];
@@ -168,8 +182,13 @@ export default function StudioPage() {
   };
 
   const publish = async () => {
+    if (recipe.order.length === 0) {
+      setError("Add at least one section before publishing. An empty format renders an empty resume.");
+      return;
+    }
     setPublishing(true);
     setError(null);
+    setPublished(null);
     try {
       const result = await api.submitCustomFormat({
         name, best_for: bestFor, description, recipe, public: sharePublic, career,
@@ -182,6 +201,13 @@ export default function StudioPage() {
       setPublishing(false);
     }
   };
+
+  // Any edit after publishing unpublishes the success note: "Live in the
+  // gallery" must never describe a recipe that has since changed.
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setPublished(null));
+    return () => cancelAnimationFrame(id);
+  }, [recipe, name, bestFor, description, sharePublic, career, themeId]);
 
   const risky = recipe.layout === "sidebar" || recipe.layout === "columns";
 
@@ -213,7 +239,7 @@ export default function StudioPage() {
                 disabled={loadingRecipe || formats.length === 0}
                 className="field-input min-w-0 flex-1"
               >
-                <option value="">{formats.length === 0 ? "Loading formats…" : `${formats.length} formats. Pick one to clone`}</option>
+                <option value="">{formats.length === 0 ? (listsFailed ? "Formats unavailable" : "Loading formats…") : `${formats.length} formats. Pick one to clone`}</option>
                 {formats.map((f) => (
                   <option key={f.id} value={f.id}>{f.name} · {f.best_for}</option>
                 ))}
@@ -221,6 +247,11 @@ export default function StudioPage() {
               {startingFrom ? (
                 <button type="button" onClick={resetRecipe} className="btn-secondary shrink-0 px-3 py-2 text-xs">
                   Blank canvas
+                </button>
+              ) : null}
+              {listsFailed && formats.length === 0 ? (
+                <button type="button" onClick={() => setListsTick((t) => t + 1)} className="btn-secondary min-h-[44px] shrink-0 px-3 py-2 text-xs">
+                  Try again
                 </button>
               ) : null}
             </div>
@@ -388,16 +419,34 @@ export default function StudioPage() {
             </label>
             <button
               onClick={publish}
-              disabled={!name.trim() || publishing}
+              disabled={!name.trim() || publishing || recipe.order.length === 0}
+              title={recipe.order.length === 0 ? "Add at least one section first" : undefined}
               className="btn-primary px-5 py-2.5 text-sm disabled:opacity-50"
             >
               {publishing ? "Publishing…" : sharePublic ? "Publish for everybody" : "Save as my private format"}
             </button>
             {published ? (
-              <p className="text-sm font-semibold" style={{ color: "var(--color-pine-deep)" }}>
-                <Icon name="check" /> {published.public ? "Live in the gallery for everybody." : "Saved. Only you can see it."}{" "}
-                <Link href="/builder" className="underline underline-offset-2">Open the gallery <Icon name="arrow_forward" /></Link>
-              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="text-sm font-semibold" style={{ color: "var(--color-pine-deep)" }}>
+                  <Icon name="check" /> {published.public ? "Live in the gallery for everybody." : "Saved. Only you can see it."}{" "}
+                  <Link href={`/builder?format=${encodeURIComponent(published.id)}`} className="underline underline-offset-2">Open it in the gallery <Icon name="arrow_forward" /></Link>
+                </p>
+                <button
+                  type="button"
+                  disabled={publishing}
+                  onClick={() => {
+                    if (!window.confirm(`Delete this format (${name.trim() || published.id})? It disappears from the gallery immediately.`)) return;
+                    setPublishing(true);
+                    void api.deleteCustomFormat(published.id)
+                      .then(() => { setPublished(null); setError(null); })
+                      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not delete this format."))
+                      .finally(() => setPublishing(false));
+                  }}
+                  className="btn-secondary min-h-[44px] px-3 py-1.5 text-xs text-[var(--color-ember-deep)] disabled:opacity-50"
+                >
+                  Delete this format
+                </button>
+              </div>
             ) : null}
           </section>
         </div>
