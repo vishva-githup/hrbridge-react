@@ -30,10 +30,14 @@ _REDACTED_FIELDS = (
 
 _EMAIL_RE = r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
 _PHONE_RE = r"\+?\d[\d\s\-().]{7,}\d"
+_URL_RE = r"https?://\S+|www\.\S+"
 
 
 def _scrub_text(text: str) -> str:
-    """Blank anything that looks like an email or phone number."""
+    """Blank anything that looks like an email, phone number, or URL.
+    Personal links (portfolio handles, publications, socials) identify a
+    person just as surely as contact fields do, so they never publish."""
+    text = re.sub(_URL_RE, "[link removed]", text)
     text = re.sub(_EMAIL_RE, "[redacted]", text)
     text = re.sub(_PHONE_RE, "[redacted]", text)
     return text
@@ -51,11 +55,15 @@ def _scrub_deep(value: Any) -> Any:
 
 def redact_resume(resume: dict[str, Any]) -> dict[str, Any]:
     """Return a publish-safe copy of a resume dict (identity fields blanked,
-    contact-looking strings scrubbed everywhere — bullets included)."""
+    contact-looking strings scrubbed everywhere — bullets included).
+    Profile handles/URLs and photos are identifying proof links, so the
+    whole profiles list and photo are dropped, not just scrubbed."""
     clean = dict(resume or {})
     for field in _REDACTED_FIELDS:
         if field in clean:
             clean[field] = "" if not isinstance(clean[field], list) else []
+    clean["profiles"] = []
+    clean["photo"] = ""
     return _scrub_deep(clean)
 
 
@@ -77,18 +85,20 @@ def _row_to_post(row: dict[str, Any], owner_id: str = "") -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         tips = []
     owner = str(row.get("user_id") or "")
+    # Scrub on read as well as write: rows published before link redaction
+    # existed must not keep leaking URLs/profiles/photos through the API.
     return {
         "id": str(row["id"]),
         "author_name": str(row.get("author_name") or "Anonymous"),
         "company": str(row.get("company") or ""),
         "role": str(row.get("role") or ""),
-        "job_description": str(row.get("job_description") or ""),
+        "job_description": _scrub_text(str(row.get("job_description") or "")),
         "outcome": str(row.get("outcome") or "interview"),
         "outcome_label": OUTCOME_LABELS.get(str(row.get("outcome") or ""), str(row.get("outcome") or "")),
-        "story": str(row.get("story") or ""),
-        "changes": [str(c) for c in changes][:20],
-        "tips": [str(t) for t in tips][:20],
-        "resume": resume,
+        "story": _scrub_text(str(row.get("story") or "")),
+        "changes": [_scrub_text(str(c)) for c in changes][:20],
+        "tips": [_scrub_text(str(t)) for t in tips][:20],
+        "resume": redact_resume(resume),
         "format_id": str(row.get("format_id") or ""),
         "theme_id": str(row.get("theme_id") or ""),
         "votes": int(row.get("votes") or 0),
@@ -100,7 +110,7 @@ def _row_to_post(row: dict[str, Any], owner_id: str = "") -> dict[str, Any]:
 def create_post(user_id: str, author_name: str, company: str, role: str,
                 job_description: str, outcome: str, story: str,
                 changes: list[str], tips: list[str], resume: dict[str, Any],
-                format_id: str = "", theme_id: str = "") -> dict[str, str]:
+                format_id: str = "", theme_id: str = "", include_jd: bool = True) -> dict[str, str]:
     """Publish a hiring story. Raises ValueError on bad input."""
     company = (company or "").strip()[:120]
     role = (role or "").strip()[:120]
@@ -127,7 +137,7 @@ def create_post(user_id: str, author_name: str, company: str, role: str,
         " outcome, story, changes_json, tips_json, resume_json, format_id, theme_id, votes, created_at)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (post_id, user_id, author_first or "Anonymous", company, role,
-         _scrub_text((job_description or "").strip()), outcome.strip().lower(), story,
+         _scrub_text((job_description or "").strip()) if include_jd else "", outcome.strip().lower(), story,
          json.dumps(clean_changes), json.dumps(clean_tips),
          json.dumps(redact_resume(resume or {})), (format_id or "")[:64], (theme_id or "")[:64],
          0, store.now()),

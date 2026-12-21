@@ -380,6 +380,11 @@ export const api = {
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ is_admin }),
       }),
+    createResetToken: (id: string) =>
+      request<{ token: string; expires_at: number }>(`/backend/admin/users/${id}/reset-token`, {
+        method: "POST",
+        headers: { ...authHeaders() },
+      }),
     events: (params: { kind?: string; limit?: number; offset?: number } = {}) => {
       const search = new URLSearchParams();
       if (params.kind) search.set("kind", params.kind);
@@ -448,6 +453,8 @@ export const api = {
       request<{ email: string }>("/backend/auth/email", json({ new_email, password })),
     changePassword: (current_password: string, new_password: string) =>
       request<{ ok: boolean }>("/backend/auth/password", json({ current_password, new_password })),
+    resetPassword: (token: string, new_password: string) =>
+      request<{ ok: boolean }>("/backend/auth/reset-password", json({ token, new_password })),
     changeName: (name: string) =>
       request<{ name: string }>("/backend/auth/name", json({ name })),
     deleteAccount: (password: string) =>

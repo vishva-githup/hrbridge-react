@@ -427,7 +427,7 @@ export default function ScorePage() {
         <p className="eyebrow">Patterns</p>
         <h2 className="mt-2 font-[family-name:var(--font-display)] text-lg font-bold">Winning shapes</h2>
         <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]">
-          Matched against the selected resume. Skills you borrow are added to it, then take it to the <button type="button" onClick={() => openSelected("editor")} className="font-semibold underline underline-offset-2">live editor</button> to place them.
+          Matched against the selected resume. Skills you borrow are added to it, then take it to the <button type="button" onClick={() => openSelected("editor")} className="inline-flex min-h-[44px] items-center font-semibold underline underline-offset-2">live editor</button> to place them.
         </p>
         <p className="mt-2 text-xs leading-relaxed text-[var(--color-muted)]">
           Resumes that win interviews share shapes: one metric per bullet, skills up top, scope at the end.
@@ -528,7 +528,7 @@ export default function ScorePage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="borrow-title"
-            className="card max-h-[85vh] w-full max-w-lg space-y-3 overflow-auto p-6"
+            className="card max-h-[85dvh] w-full max-w-lg space-y-3 overflow-auto p-6"
             style={{ transformOrigin: "center" }}
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 12 }}
             animate={reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
@@ -571,7 +571,7 @@ export default function ScorePage() {
                 {borrowBusy ? "Adding…" : `Add ${borrowChecked.length} to resume`}
               </button>
               <button onClick={openBorrowed} className="btn-secondary px-5 py-2.5 text-sm">Open in editor</button>
-              <button onClick={() => setBorrow(null)} className="px-3 py-2 text-xs font-semibold underline underline-offset-2">Close</button>
+              <button onClick={() => setBorrow(null)} className="inline-flex min-h-[44px] items-center px-3 py-2 text-xs font-semibold underline underline-offset-2">Close</button>
             </div>
           </motion.div>
         </motion.div>

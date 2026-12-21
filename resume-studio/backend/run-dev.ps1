@@ -2,7 +2,7 @@
 # Run from the repo root:  .\backend\run-dev.ps1
 $ErrorActionPreference = "Stop"
 
-$DbUrl = "postgresql://dev:dev@127.0.0.1:5435/resume_builder"
+$DbUrl = "postgresql://dev:dev@127.0.0.1:5434/resume_builder"
 
 $dbUp = (docker inspect resume-builder-db --format "{{.State.Status}}" 2>$null)
 if ($dbUp -ne "running") {
@@ -19,4 +19,8 @@ if ($dbUp -ne "running") {
 
 $env:DATABASE_URL = if ($env:DATABASE_URL) { $env:DATABASE_URL } else { $DbUrl }
 Write-Host "DATABASE_URL=$env:DATABASE_URL"
-& "$PSScriptRoot\.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8102 --app-dir "$PSScriptRoot"
+# Optional: $env:UVICORN_WORKERS = "4" before running for a multi-worker
+# server (the app is stateless: sessions and keys live in Postgres).
+$WorkerArgs = @()
+if ($env:UVICORN_WORKERS) { $WorkerArgs = @("--workers", $env:UVICORN_WORKERS) }
+& "$PSScriptRoot\.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8102 --app-dir "$PSScriptRoot" @WorkerArgs

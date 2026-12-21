@@ -307,12 +307,24 @@ export default function DashboardPage() {
     return () => document.removeEventListener("pointerdown", onPointer);
   }, [openMenu ]);
 
-  const startBlank = (company = "", role = "", jd = "") => {
-    if (!profileSettled) return;
+  const startBlank = async (company = "", role = "", jd = "") => {
+    // Clicking always works: if the profile load is still in flight, await
+    // it here instead of refusing the click or racing it with an empty
+    // prefill. A failed fetch falls back to whatever profile is loaded.
+    let prof = profile;
+    if (!profileSettled) {
+      try {
+        prof = await api.profile.get();
+        setProfile(prof);
+        setProfileSettled(true);
+      } catch {
+        prof = profile;
+      }
+    }
     if (current?.resume && hasResumeContent(current.resume)) {
       if (!window.confirm("Start blank replaces your currently loaded resume with a blank one. Resumes saved in this list are untouched. Continue?")) return;
     }
-    const res = saveLocal(blankResumeFromProfile(profile), jd, company, role);
+    const res = saveLocal(blankResumeFromProfile(prof), jd, company, role);
     if (!res.ok) {
       setActionError(res.error ?? "A blank resume could not be prepared on this device.");
       return;
@@ -389,7 +401,7 @@ export default function DashboardPage() {
   const pickFlow = (f: "apply" | "improve" | "create") => {
     setFlow(f);
     if (f === "create") {
-      startBlank(current?.company ?? "", current?.role ?? "", current?.jd ?? "");
+      void startBlank(current?.company ?? "", current?.role ?? "", current?.jd ?? "");
       return;
     }
     router.push(`/upload?flow=${f}`);
@@ -508,8 +520,8 @@ export default function DashboardPage() {
         actions={
           <>
             <Link href="/profile" className="btn-secondary px-5 py-2.5 text-sm">Career profile</Link>
-            <button onClick={() => startBlank(current?.company ?? "", current?.role ?? "", current?.jd ?? "")} disabled={!profileSettled} title={!profileSettled ? "Loading your saved profile first…" : undefined} className="btn-secondary flex items-center gap-2 px-5 py-2.5 text-sm disabled:opacity-50">
-              <Icon name="add" /> {profileSettled ? "Blank resume" : "Loading profile…"}
+            <button onClick={() => void startBlank(current?.company ?? "", current?.role ?? "", current?.jd ?? "")} className="btn-secondary flex items-center gap-2 px-5 py-2.5 text-sm">
+              <Icon name="add" /> Blank resume
             </button>
             <button type="button" onClick={() => router.push(flow ? `/upload?flow=${flow}` : "/upload")} className="btn-primary flex items-center gap-2 px-5 py-2.5 text-sm"><Icon name="add" /> Upload resume</button>
           </>
@@ -535,8 +547,8 @@ export default function DashboardPage() {
               </div>
               <p className="mt-1 text-xs text-[var(--color-muted)]">{c.who} {c.need}</p>
               <p className="mt-1 flex-1 text-xs leading-relaxed">{c.gets}</p>
-              <button type="button" onClick={() => pickFlow(c.id)} disabled={c.id === "create" && !profileSettled} title={c.id === "create" && !profileSettled ? "Loading your saved profile first…" : undefined} aria-pressed={flow === c.id} className={`${flow === c.id ? "btn-primary" : "btn-secondary"} mt-3 px-4 py-2 text-sm disabled:opacity-50`}>
-                {c.id === "create" && !profileSettled ? "Loading profile…" : c.cta}
+              <button type="button" onClick={() => pickFlow(c.id)} aria-pressed={flow === c.id} className={`${flow === c.id ? "btn-primary" : "btn-secondary"} mt-3 px-4 py-2 text-sm`}>
+                {c.cta}
               </button>
             </article>
           ))}
@@ -651,9 +663,12 @@ export default function DashboardPage() {
         <p role="alert" className="rounded-xl border-2 border-[var(--color-ember)] bg-white px-4 py-3 text-sm text-[var(--color-ember-deep)]">{actionError}</p>
       ) : null}
 
-      <h2 className="font-[family-name:var(--font-display)] text-base font-bold">
-        Your resumes <span className="text-sm font-normal text-[var(--color-muted)]">{allDocs.length > 0 ? `· ${allDocs.length} saved` : ""}</span>
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-[family-name:var(--font-display)] text-base font-bold">
+          Your resumes <span className="text-sm font-normal text-[var(--color-muted)]">{allDocs.length > 0 ? `· ${allDocs.length} saved` : ""}</span>
+        </h2>
+        <Link href="/score" className="btn-secondary px-4 py-2 text-sm">Check the score</Link>
+      </div>
       {allDocs.length === 0 ? (
         <motion.div
           className="card p-8 text-center"
@@ -665,7 +680,7 @@ export default function DashboardPage() {
           <p className="mt-1 text-sm text-[var(--color-muted)]">Upload one, or start fresh in the editor. Uploading loads it into the editor first; save it from here (Snapshot or Save as new resume) and it will live in this list.</p>
           <div className="mt-4 flex justify-center gap-2">
             <button type="button" onClick={() => router.push("/upload")} className="btn-primary px-5 py-2.5 text-sm">Upload</button>
-            <button onClick={() => startBlank()} disabled={!profileSettled} className="btn-secondary px-5 py-2.5 text-sm disabled:opacity-50">Start blank</button>
+            <button onClick={() => void startBlank()} className="btn-secondary px-5 py-2.5 text-sm">Start blank</button>
           </div>
         </motion.div>
       ) : visibleAll.length === 0 ? (
@@ -810,7 +825,7 @@ export default function DashboardPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="cover-title"
-            className="card max-h-[85vh] w-full max-w-2xl space-y-3 overflow-auto p-6"
+            className="card max-h-[85dvh] w-full max-w-2xl space-y-3 overflow-auto p-6"
             style={{ transformOrigin: "center" }}
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 12 }}
             animate={reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}

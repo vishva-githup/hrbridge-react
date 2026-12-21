@@ -58,6 +58,7 @@ def _flags_for(bullet: str, opener_counts: Counter) -> list[dict]:
 
 
 def check_clarity(resume: Resume) -> dict:
+    resume = resume.plain()
     bullets = [(job.title or "Role", b) for job in resume.experience for b in job.bullets]
     opener_counts = Counter(
         b.strip().split()[0].lower().rstrip(",.:") for _, b in bullets if b.strip().split()

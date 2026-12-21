@@ -20,7 +20,7 @@ The score explains itself and re-checks every edit (one deterministic engine, no
 
 ## Operating Context
 
-Signed-in studio: landing converts → `/dashboard` bento (Start tile: upload/paste/backup restore + company/role/JD → Score tile: ATS verdict + breakdown → Patterns tile: accepted-shape coverage) → `/editor` (live preview + inline editing + ATS strip) → `/improve` (fixes, match, quality) → `/builder` + `/studio` (formats, DOCX export). Supporting surfaces: `/tracker` (applications), `/jobs` (postings toolkit: board, paste-score, decode, intel), `/interview` (company questions + answer checker), `/career` (graph, intake, work-trail), `/community` (anonymized hiring stories). `/score` redirects to `/dashboard`; `/upload` is an alias for `/dashboard#start`; there is no separate `/patterns` page — Patterns lives inside the dashboard. Everything requires sign-in except signup, login, shared-link views, `/health`, `/privacy`, `/terms`, `/robots.txt`, `/sitemap.xml`. AI keys are server-held and admin-managed; users never see keys, no BYOK.
+Signed-in studio: landing converts → `/signup` → `/dashboard` (three guided path cards: apply with a job post / improve existing / start from scratch, plus the account + device resume library) → `/upload` (file/paste/backup intake + company/role/JD, or Start blank) → `/builder` (design step: recommended formats/themes, live previews) → `/editor` (single-column sheet, in-place editing, ATS strip, floating toolbar, AI/Tailor/Clarity, Review & export). `/score` is the standalone scoring page (resume picker + visible JD box + breakdown + accepted-shape Patterns); it hands the selected resume/JD to the editor/builder as the working copy. `/improve` is the full-page fix list + Match & quality workbench over the working copy. Supporting surfaces: `/tracker` (device-local application board), `/jobs` (postings toolkit: role ranking, active board, paste-score, decode, intel), `/interview` (company questions + answer checker), `/career` (graph, intake, work-trail, JD gap map), `/community` (anonymized hiring stories), `/profile` (reusable career profile), `/settings` (account + account deletion), `/studio` (custom format recipes), `/preview` (full-page format preview deep link), `/share/[token]` (public snapshot). Everything requires sign-in except signup, login, shared-link views, `/health`, `/privacy`, `/terms`, `/robots.txt`, `/sitemap.xml`. AI keys are server-held and admin-managed; users never see keys, no BYOK. The browser working copy is bound to the signed-in account; device-only copies never sync, and account-library saves are explicit.
 
 ## Capabilities and Constraints
 
@@ -31,7 +31,7 @@ Signed-in studio: landing converts → `/dashboard` bento (Start tile: upload/pa
 
 ## Brand Commitments
 
-Name: HRBridge Studio. Voice: direct, honest, plain — no AI cliches, no exclamation-mark success copy. Visual world mirrors hrbridge.in: cool paper `#F0F5FA`, primary blue `#046bd2` (hover `#045cb4`), slate ink `#1e293b`/`#334155`, Inter body + Archivo Black display, 4px buttons and inputs, 6px cards. Eyebrows kept, hairline borders, grain overlay. Banned: violet, indigo, AI-gradient purple, warm-paper brown monochrome, Fraunces, Jakarta Sans, Bricolage.
+Name: HRBridge Studio. Voice: direct, honest, plain — no AI cliches, no exclamation-mark success copy. Visual world mirrors hrbridge.in: cool paper `#F0F5FA`, primary blue `#046bd2` (hover `#045cb4`), slate ink `#1e293b`/`#334155`, Inter body + Archivo Black display, pill buttons, 16px fields, 20px cards. Eyebrows kept, hairline borders, grain overlay. Banned: violet, indigo, AI-gradient purple, warm-paper brown monochrome, Fraunces, Jakarta Sans, Bricolage.
 
 ## Evidence on Hand
 
@@ -45,7 +45,7 @@ Name: HRBridge Studio. Voice: direct, honest, plain — no AI cliches, no exclam
 
 1. Truth over vibes: every number shown can point at its evidence.
 2. Guidance, not ghostwriting: the user owns every fact on the page.
-3. Score first, decorate last: conversion and format serve the verdict, never the reverse.
+3. Score clearly, decorate honestly: the guided path loads content, offers a design, then edits with the ATS strip live — the score is always one click away and never dressed up as an employer-specific guarantee.
 4. One account, many resumes: a tailored copy per job, reopenable any time.
 5. Private by default: sign-in wall, redacted community, export any time.
 

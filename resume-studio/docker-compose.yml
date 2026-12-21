@@ -20,7 +20,7 @@ services:
     ports:
       # 127.0.0.1 only: a dev database must never bind to the whole network.
       # 5434, because 5432 is local Postgres and 5433 is college-platform.
-      - "127.0.0.1:5435:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - resume-builder-pgdata:/var/lib/postgresql/data
     healthcheck:

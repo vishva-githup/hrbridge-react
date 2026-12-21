@@ -17,9 +17,13 @@ skills, every job with every bullet, projects, education, certifications.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import html
+import re
+from collections.abc import Callable
 
-from app.models import Resume
+from app.models import Resume, strip_inline_markup
 from app.templates_catalog import FORMATS, THEMES
 
 # Page sizes the resume can be laid out for. area_factor scales the
@@ -60,6 +64,75 @@ HIDEABLE_SECTIONS = (
 )
 
 _SECTION_ALIASES = {"highlights": "summary", "skills_grid": "skills", "experience_federal": "experience"}
+
+# Editor section keys mapped to backend keys. The editor works in eight
+# stable sections; the renderer fans "more" out to its four lists and
+# folds layout variants (highlights, skills_grid, experience_federal)
+# onto their base key.
+_EDITOR_SECTION_MAP = {
+    "summary": "summary", "highlights": "summary",
+    "skills": "skills", "skills_grid": "skills",
+    "experience": "experience", "experience_federal": "experience",
+    "education": "education", "projects": "projects",
+    "publications": "publications",
+    "certs": "more", "courses": "more", "awards": "more", "languages": "more",
+}
+_MORE_BACKEND_ORDER = ["certs", "courses", "awards", "languages"]
+
+
+def normalize_section_order(order: list[str] | tuple[str, ...] | None) -> list[str]:
+    """Validate a requested editor section order. Unknown keys pass through
+    (the mapper ignores them); empties and dupes are dropped."""
+    if not order:
+        return []
+    seen: list[str] = []
+    for key in order:
+        k = (key or "").strip().lower()
+        if k and k not in seen:
+            seen.append(k)
+    return seen
+
+
+def apply_section_order(order: list[str], section_order: list[str] | None) -> list[str]:
+    """Reorder backend section keys by editor keys. Backend keys with no
+    editor mapping (scholar, custom recipe keys) hold their positions; the
+    mapped keys fill the remaining slots in the requested order, with the
+    four "more" lists keeping their relative order as a block."""
+    if not section_order:
+        return order
+
+    def rank(key: str) -> tuple | None:
+        editor = _EDITOR_SECTION_MAP.get(key)
+        if editor is None:
+            return None
+        try:
+            pos = section_order.index(editor)
+        except ValueError:
+            return None
+        if editor == "more":
+            try:
+                sub = _MORE_BACKEND_ORDER.index(key)
+            except ValueError:
+                sub = 99
+            return (pos, sub)
+        return (pos, 0)
+
+    ranked = sorted(
+        ((rank(key), idx, key) for idx, key in enumerate(order) if rank(key) is not None),
+        key=lambda t: (t[0], t[1]),
+    )
+    it = iter(key for _, _, key in ranked)
+    return [next(it) if rank(key) is not None else key for key in order]
+
+
+def _order_html(keys: list[str], parts: list[str], section_order: list[str] | None) -> list[str]:
+    """Reorder parallel (backend-key, html) lists by editor section order.
+    Keys are backend keys; unmapped ones (scholar, recipe customs) and the
+    contact header hold their positions."""
+    if not section_order:
+        return parts
+    by_key = dict(zip(keys, parts))
+    return [by_key[k] for k in apply_section_order(keys, section_order)]
 
 
 def normalize_hidden_sections(hidden: list[str] | tuple[str, ...] | None) -> list[str]:
@@ -146,15 +219,88 @@ def _esc(text: str | None) -> str:
     return html.escape(text or "")
 
 
+def _rich(text: str | None) -> str:
+    """Escape everything, then restore the editor's <b>/<i>/<u> markers.
+    Only the exact toolbar tags come back — everything else stays escaped,
+    so pasted HTML can never inject markup."""
+    out = html.escape(text or "")
+
+    def _restore(m: "re.Match[str]") -> str:
+        tag = m.group(1).lower()
+        if tag in ("b", "i", "u", "/b", "/i", "/u"):
+            return f"<{tag}>"
+        return m.group(0)
+
+    return re.sub(r"&lt;(/?[A-Za-z]+)&gt;", _restore, out)
+
+
 def _link(href: str, text: str) -> str:
     return f'<a href="{html.escape(href, quote=True)}" style="color:inherit;">{_esc(text)}</a>'
 
 
 def _web_url(value: str) -> str:
-    value = (value or "").strip()
+    value = strip_inline_markup((value or "").strip())
     if not value:
         return ""
     return value if value.startswith(("http://", "https://")) else "https://" + value
+
+
+def _safe_web_url(value: str) -> str:
+    """HTTP(S) only. A stored ``javascript:``/``data:`` URL must never become
+    a clickable href; scheme-less values get the https prefix as usual."""
+    clean = strip_inline_markup((value or "").strip())
+    if not clean:
+        return ""
+    if re.match(r"^(?!https?://)[a-z][a-z0-9+.-]*:", clean, re.IGNORECASE):
+        return ""
+    return _web_url(clean)
+
+
+PHOTO_MAX_BYTES = 2_000_000
+
+_PHOTO_RE = re.compile(r"^data:image/(png|jpe?g|webp);base64,([A-Za-z0-9+/=\s]+)$")
+
+
+def validate_photo(value: str | None) -> str:
+    """Clean photo data URL or "". Decoded bytes are capped so library JSON
+    and exports stay sane. Anything else (http URLs, junk) is dropped."""
+    if not value or not isinstance(value, str):
+        return ""
+    m = _PHOTO_RE.match(value.strip())
+    if not m:
+        return ""
+    subtype, payload = m.group(1).lower(), re.sub(r"\s+", "", m.group(2))
+    if subtype == "jpg":
+        subtype = "jpeg"
+    try:
+        raw = base64.b64decode(payload, validate=True)
+    except (binascii.Error, ValueError):
+        return ""
+    if not raw or len(raw) > PHOTO_MAX_BYTES:
+        return ""
+    return f"data:image/{subtype};base64,{payload}"
+
+
+def _photo_img(url: str, px: int = 84, align: str = "right") -> str:
+    """Round photo chip. Browsers crop with object-fit; print keeps it."""
+    if not url:
+        return ""
+    src = html.escape(url, quote=True)
+    if align == "center":
+        return (
+            "<div style='text-align:center;margin-bottom:12px;'>"
+            f"<img src=\"{src}\" alt=\"Profile photo\" style='width:{px}px;height:{px}px;"
+            "border-radius:50%;object-fit:cover;'/></div>"
+        )
+    return (
+        f"<img src=\"{src}\" alt=\"Profile photo\" style='width:{px}px;height:{px}px;"
+        "border-radius:50%;object-fit:cover;float:right;margin:0 0 8px 16px;'/>"
+    )
+
+
+def _photo_visible(fmt: dict, layout: str) -> bool:
+    """Photos show unless the format is ATS-safe or academic by convention."""
+    return not fmt.get("ats_safe") and layout != "academic"
 
 
 def _compact_url(value: str) -> str:
@@ -164,7 +310,7 @@ def _compact_url(value: str) -> str:
     text is the compact form recruiters expect — never a raw URL
     word-wrapped mid-slug across lines.
     """
-    text = (value or "").strip()
+    text = strip_inline_markup((value or "").strip())
     lowered = text.lower()
     if lowered.startswith("https://"):
         text = text[len("https://"):]
@@ -249,7 +395,7 @@ def _icon_for(network: str, is_profile: bool) -> str:
         return "code"
     if any(k in name for k in ("youtube", "youtu", "tiktok")):
         return "play"
-    if any(k in name for k in ("instagram", "insta")):
+    if any(k in name for k in ("instagram", "insta", "snapchat", "snap")):
         return "camera"
     if any(k in name for k in ("facebook", "fb", "twitter", "tweet")) or name in ("x",):
         return "share"
@@ -271,16 +417,17 @@ def _icon_link(url: str, network: str, display: str) -> str:
             f"{_icon_svg(_icon_for(network, False))}{_esc(display)}</a>")
 
 
-def _icon_only_link(url: str, label: str, kind: str, print_text: str = "") -> str:
+def _icon_only_link(url: str, label: str, kind: str, print_text: str = "", rich: bool = False) -> str:
     """Contact chip: the icon plus the address itself as visible text.
     Icons alone strand screen readers, ATS parsers and DOCX exports with
-    nothing to read — the text is the content, the icon is decoration."""
+    nothing to read — the text is the content, the icon is decoration.
+    With rich=True the display text keeps the editor's <b>/<i>/<u> tags."""
     attrs = (f'class="contact-ic" title="{html.escape(label, quote=True)}" '
              f'aria-label="{html.escape(label, quote=True)}"')
     if print_text:
-        attrs += f' data-print="{html.escape(print_text, quote=True)}"'
+        attrs += f' data-print="{html.escape(strip_inline_markup(print_text), quote=True)}"'
     icon = _icon_svg(kind)
-    text = f"<span style='margin-left:5px;'>{_esc(print_text)}</span>" if print_text else ""
+    text = f"<span style='margin-left:5px;'>{_rich(print_text) if rich else _esc(print_text)}</span>" if print_text else ""
     inner = f"{icon}{text}"
     if not url:
         return f"<span {attrs}>{inner}</span>"
@@ -289,14 +436,32 @@ def _icon_only_link(url: str, label: str, kind: str, print_text: str = "") -> st
 
 
 def _profile_links(resume: Resume) -> list[tuple[str, str, str]]:
-    """(network, handle-or-url, absolute url) for every proof profile."""
+    """(network, handle-or-url, absolute url) for every proof profile.
+
+    LinkedIn and Portfolio/Website also have dedicated contact fields that
+    the header already renders, so a profile repeating one of those is
+    skipped instead of showing the same link twice. Duplicate networks
+    keep only their first entry."""
     out: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    dedicated = {
+        "linkedin": bool((resume.linkedin or "").strip()),
+        "portfolio": bool((resume.website or "").strip()),
+        "website": bool((resume.website or "").strip()),
+    }
     for profile in resume.profiles or []:
+        network = (profile.network or "Profile").strip() or "Profile"
+        key = network.lower()
+        if dedicated.get(key):
+            continue
+        if key in seen:
+            continue
         url = _web_url(profile.url)
         if not url:
             continue
+        seen.add(key)
         display = (profile.handle or "").strip() or _compact_url(url)
-        out.append(((profile.network or "Profile").strip() or "Profile", display, url))
+        out.append((network, display, url))
     return out
 
 
@@ -310,14 +475,16 @@ def _contact_line(resume: Resume) -> str:
     parts: list[str] = []
     if resume.email:
         email = resume.email.strip()
-        parts.append(_icon_only_link(f"mailto:{email}", f"Email {email}", "mail", email))
+        email_plain = strip_inline_markup(email)
+        parts.append(f"<span data-rf='email'>{_icon_only_link(f'mailto:{email_plain}', f'Email {email_plain}', 'mail', email, True)}</span>")
     if resume.phone:
         number = resume.phone.strip()
         url = _tel_url(number)
-        parts.append(_icon_only_link(url, f"Phone {number}", "phone", number) if url else _esc(number))
+        inner = _icon_only_link(url, f"Phone {number}", "phone", number, True) if url else _rich(number)
+        parts.append(f"<span data-rf='phone'>{inner}</span>")
     if (resume.location or "").strip():
         loc = resume.location.strip()
-        parts.append(_icon_only_link("", f"Located in {loc}", "pin", loc))
+        parts.append(f"<span data-rf='location'>{_icon_only_link('', f'Located in {loc}', 'pin', loc, True)}</span>")
     if resume.linkedin:
         url = _web_url(resume.linkedin)
         if url:
@@ -331,32 +498,42 @@ def _contact_line(resume: Resume) -> str:
     return " · ".join(parts)
 
 
-def _section(theme: dict, title: str, body: str) -> str:
+def _section(theme: dict, title: str, body: str, key: str = "") -> str:
+    """One titled block. `key` is the backend section key; the editor uses
+    the data-section anchor to park its per-section mini menu. The wrapper
+    is unstyled, so render output is unchanged."""
     if not body.strip():
         return ""
-    return (
+    inner = (
         f'<h2 style="font-family:{theme["font_heading"]};color:{theme["primary"]};'
         f"font-size:14px;letter-spacing:1.5px;text-transform:uppercase;"
         f'border-bottom:2px solid {theme["accent"]};padding-bottom:5px;margin:20px 0 10px;">{title}</h2>{body}'
     )
+    return f'<div data-section="{key}">{inner}</div>' if key else inner
 
 
 def _exp_html(resume: Resume, compact: bool = False) -> str:
     blocks = []
     for ji, job in enumerate(resume.experience):
         bullets = job.bullets if not compact else job.bullets[:3]
+        numbered = getattr(job, "list_style", "bullets") == "numbers"
+        list_tag = "ol" if numbered else "ul"
+        list_style = "decimal" if numbered else "disc"
         items = "".join(
-            f"<li style='margin-bottom:5px;line-height:1.55;' data-rf='experience.{ji}.bullets.{bi}'>{_esc(b)}</li>"
+            f"<li style='margin-bottom:5px;line-height:1.55;' data-rf='experience.{ji}.bullets.{bi}'>{_rich(b)}</li>"
             for bi, b in enumerate(bullets)
         )
-        head = f"<span data-rf='experience.{ji}.title'>{_esc(job.title)}</span>"
+        head = f"<span data-rf='experience.{ji}.title'>{_rich(job.title)}</span>"
+        # Company/dates spans always render (empty when blank) so newly added
+        # jobs can be given a company/dates directly on the sheet.
         if job.company:
-            head += f" &nbsp;·&nbsp; <span data-rf='experience.{ji}.company'>{_esc(job.company)}</span>"
-        if job.dates:
-            head += f"<span style='float:right;font-weight:normal;color:#555;font-size:12px;' data-rf='experience.{ji}.dates'>{_esc(job.dates)}</span>"
+            head += f" &nbsp;·&nbsp; <span data-rf='experience.{ji}.company'>{_rich(job.company)}</span>"
+        else:
+            head += f"<span data-rf='experience.{ji}.company'></span>"
+        head += f"<span style='float:right;font-weight:normal;color:#555;font-size:12px;' data-rf='experience.{ji}.dates'>{_rich(job.dates) if job.dates else ''}</span>"
         blocks.append(
             f"<div style='margin-bottom:14px;'><div style='font-size:14px;font-weight:bold;'>{head}</div>"
-            f"<ul style='list-style-type:disc;margin:7px 0 0;padding-left:22px;font-size:13px;'>{items}</ul></div>"
+            f"<{list_tag} style='list-style-type:{list_style};margin:7px 0 0;padding-left:22px;font-size:13px;'>{items}</{list_tag}></div>"
         )
     return "".join(blocks)
 
@@ -366,10 +543,10 @@ def _skills_chips(resume: Resume, theme: dict) -> str:
         return ""
     chips = "".join(
         f'<span style="display:inline-block;background:{theme["primary"]};color:#fff;'
-        f'font-size:12px;padding:4px 12px;border-radius:999px;margin:0 6px 6px 0;" data-rf=\'skills.{i}\'>{_esc(s)}</span>'
+        f'font-size:12px;padding:4px 12px;border-radius:999px;margin:0 6px 6px 0;" data-rf=\'skills.{i}\'>{_rich(s)}</span>'
         for i, s in enumerate(resume.skills)
     )
-    return _section(theme, "Skills", f"<div>{chips}</div>")
+    return _section(theme, "Skills", f"<div>{chips}</div>", key="skills")
 
 
 def _skills_grid(resume: Resume, theme: dict) -> str:
@@ -377,10 +554,10 @@ def _skills_grid(resume: Resume, theme: dict) -> str:
     if not resume.skills:
         return ""
     items = "".join(
-        f"<li style='margin-bottom:4px;list-style:none;padding-left:0;' data-rf='skills.{i}'>"
-        f"<span style='color:{theme['accent']}'>▪</span> {_esc(s)}</li>" for i, s in enumerate(resume.skills)
+        f"<li style='margin-bottom:4px;list-style:none;padding-left:0;'>"
+        f"<span aria-hidden='true' style='color:{theme['accent']}'>▪</span> <span data-rf='skills.{i}'>{_rich(s)}</span></li>" for i, s in enumerate(resume.skills)
     )
-    return _section(theme, "Skills", f"<ul style='columns:2;column-gap:24px;margin:0;padding:0;font-size:13px;'>{items}</ul>")
+    return _section(theme, "Skills", f"<ul style='columns:2;column-gap:24px;margin:0;padding:0;font-size:13px;'>{items}</ul>", key="skills_grid")
 
 
 def _skills_inline(resume: Resume, theme: dict) -> str:
@@ -388,76 +565,76 @@ def _skills_inline(resume: Resume, theme: dict) -> str:
     if not resume.skills:
         return ""
     spans = ", ".join(
-        "<span data-rf='skills.%d'>%s</span>" % (i, _esc(s))
+        "<span data-rf='skills.%d'>%s</span>" % (i, _rich(s))
         for i, s in enumerate(resume.skills)
     )
-    return _section(theme, "Skills", f"<p style='font-size:13px;line-height:1.6;'>{spans}</p>")
+    return _section(theme, "Skills", f"<p style='font-size:13px;line-height:1.6;'>{spans}</p>", key="skills")
 
 
 def _edu_html(resume: Resume, theme: dict) -> str:
     if not resume.education:
         return ""
     rows = "".join(
-        f"<div style='font-size:13px;margin-bottom:6px;line-height:1.55;'><b data-rf='education.{i}.degree'>{_esc(e.degree)}</b>"
-        + (f" &nbsp;·&nbsp; <span data-rf='education.{i}.school'>{_esc(e.school)}</span>" if e.school else "")
-        + (f" <span style='color:#555;' data-rf='education.{i}.dates'>({_esc(e.dates)})</span>" if e.dates else "")
+        f"<div style='font-size:13px;margin-bottom:6px;line-height:1.55;'><b data-rf='education.{i}.degree'>{_rich(e.degree)}</b>"
+        + (f" &nbsp;·&nbsp; <span data-rf='education.{i}.school'>{_rich(e.school)}</span>" if e.school else "<span data-rf='education.%d.school'></span>" % i)
+        + (f" <span style='color:#555;' data-rf='education.{i}.dates'>({_rich(e.dates)})</span>" if e.dates else f"<span style='color:#555;' data-rf='education.{i}.dates'></span>")
         + "</div>"
         for i, e in enumerate(resume.education)
     )
-    return _section(theme, "Education", rows)
+    return _section(theme, "Education", rows, key="education")
 
 
 def _projects_html(resume: Resume, theme: dict) -> str:
     if not resume.projects:
         return ""
     rows = "".join(
-        f"<div style='font-size:13px;margin-bottom:10px;line-height:1.55;'><b data-rf='projects.{i}.name'>{_esc(p.name)}</b>"
-        + (f" — <span data-rf='projects.{i}.detail'>{_esc(p.detail)}</span>" if p.detail else "")
+        f"<div style='font-size:13px;margin-bottom:10px;line-height:1.55;'><b data-rf='projects.{i}.name'>{_rich(p.name)}</b>"
+        + (f" — <span data-rf='projects.{i}.detail'>{_rich(p.detail)}</span>" if p.detail else f"<span data-rf='projects.{i}.detail'></span>")
         + "</div>"
         for i, p in enumerate(resume.projects)
     )
-    return _section(theme, "Selected Projects", rows)
+    return _section(theme, "Selected Projects", rows, key="projects")
 
 
 def _certs_html(resume: Resume, theme: dict) -> str:
     if not resume.certifications:
         return ""
-    items = "".join(f"<li style='margin-bottom:3px;' data-rf='certifications.{i}'>{_esc(c)}</li>" for i, c in enumerate(resume.certifications))
-    return _section(theme, "Certifications & Licenses", f"<ul style='list-style-type:disc;margin:0;padding-left:22px;font-size:13px;'>{items}</ul>")
+    items = "".join(f"<li style='margin-bottom:3px;' data-rf='certifications.{i}'>{_rich(c)}</li>" for i, c in enumerate(resume.certifications))
+    return _section(theme, "Certifications & Licenses", f"<ul style='list-style-type:disc;margin:0;padding-left:22px;font-size:13px;'>{items}</ul>", key="certs")
 
 
 def _courses_html(resume: Resume, theme: dict) -> str:
     if not resume.courses:
         return ""
-    items = "".join(f"<li style='margin-bottom:3px;' data-rf='courses.{i}'>{_esc(c)}</li>" for i, c in enumerate(resume.courses))
-    return _section(theme, "Courses & Training", f"<ul style='list-style-type:disc;margin:0;padding-left:22px;font-size:13px;'>{items}</ul>")
+    items = "".join(f"<li style='margin-bottom:3px;' data-rf='courses.{i}'>{_rich(c)}</li>" for i, c in enumerate(resume.courses))
+    return _section(theme, "Courses & Training", f"<ul style='list-style-type:disc;margin:0;padding-left:22px;font-size:13px;'>{items}</ul>", key="courses")
 
 
 def _publications_html(resume: Resume, theme: dict) -> str:
     if not resume.publications:
         return ""
     rows = "".join(
-        f"<div style='font-size:13px;margin-bottom:8px;line-height:1.55;'><b data-rf='publications.{i}.title'>{_esc(p.title)}</b>"
-        + (f" — <span data-rf='publications.{i}.venue'>{_esc(p.venue)}</span>" if p.venue else "")
-        + (f" <span style='color:#555;' data-rf='publications.{i}.year'>({_esc(p.year)})</span>" if p.year else "")
-        + (f" — <a href='{_esc(p.url, quote=True)}' style='color:inherit;'>{_esc(p.url)}</a>" if p.url else "")
+        f"<div style='font-size:13px;margin-bottom:8px;line-height:1.55;'><b data-rf='publications.{i}.title'>{_rich(p.title)}</b>"
+        + (f" — <span data-rf='publications.{i}.venue'>{_rich(p.venue)}</span>" if p.venue else "")
+        + (f" <span style='color:#555;' data-rf='publications.{i}.year'>({_rich(p.year)})</span>" if p.year else "")
+        + (f" — <a href='{_esc(_safe_web_url(p.url))}' data-rf='publications.{i}.url' style='color:inherit;'>{_esc(p.url)}</a>" if _safe_web_url(p.url) else f"<span data-rf='publications.{i}.url'></span>")
         + "</div>"
         for i, p in enumerate(resume.publications)
     )
-    return _section(theme, "Publications", rows)
+    return _section(theme, "Publications", rows, key="publications")
 
 
 def _awards_html(resume: Resume, theme: dict) -> str:
     if not resume.awards:
         return ""
-    items = "".join(f"<li style='margin-bottom:3px;' data-rf='awards.{i}'>{_esc(a)}</li>" for i, a in enumerate(resume.awards))
-    return _section(theme, "Awards & Honors", f"<ul style='list-style-type:disc;margin:0;padding-left:22px;font-size:13px;'>{items}</ul>")
+    items = "".join(f"<li style='margin-bottom:3px;' data-rf='awards.{i}'>{_rich(a)}</li>" for i, a in enumerate(resume.awards))
+    return _section(theme, "Awards & Honors", f"<ul style='list-style-type:disc;margin:0;padding-left:22px;font-size:13px;'>{items}</ul>", key="awards")
 
 
 def _languages_html(resume: Resume, theme: dict) -> str:
     if not resume.languages:
         return ""
-    return _section(theme, "Languages", f"<p style='font-size:13px;' data-rf='languages'>{_esc(', '.join(resume.languages))}</p>")
+    return _section(theme, "Languages", f"<p style='font-size:13px;' data-rf='languages'>{_rich(', '.join(resume.languages))}</p>", key="languages")
 
 
 def _scholar_html(resume: Resume, theme: dict) -> str:
@@ -468,23 +645,24 @@ def _scholar_html(resume: Resume, theme: dict) -> str:
         bits.append(f"ORCID: {_link(_web_url(resume.orcid), _compact_url(resume.orcid))}")
     if not bits:
         return ""
-    return _section(theme, "Research Profiles", f"<p style='font-size:13px;'>{'<br>'.join(bits)}</p>")
+    return _section(theme, "Research Profiles", f"<p style='font-size:13px;'>{'<br>'.join(bits)}</p>", key="scholar")
 
 
 def _summary_html(resume: Resume, theme: dict, title: str = "Professional Summary") -> str:
     if not resume.summary.strip():
         return ""
-    return _section(theme, title, f"<p style='font-size:13px;line-height:1.6;' data-rf='summary'>{_esc(resume.summary)}</p>")
+    return _section(theme, title, f"<p style='font-size:13px;line-height:1.6;' data-rf='summary'>{_rich(resume.summary)}</p>", key="summary")
 
 
-def _classic_head(resume: Resume, theme: dict, maxw: int = 800, size: str = "A4") -> str:
-    name = _esc(resume.name) or "Your Name"
+def _classic_head(resume: Resume, theme: dict, maxw: int = 800, size: str = "A4", photo: str = "") -> str:
+    name = _rich(resume.name) or "Your Name"
     contact = _contact_line(resume)
     return (
         f"<div data-page-size=\"{size}\" style=\"font-family:{theme['font_body']};color:#1a1a1a;max-width:{maxw}px;"
         "line-height:1.5;font-size:13px;\">"
-        f"<div style='border-left:6px solid {theme['accent']};padding-left:16px;margin-bottom:6px;'>"
-        f"<h1 style='font-size:28px;margin:0;'>{name}</h1>"
+        f"<div data-section=\"contact\" style='border-left:6px solid {theme['accent']};padding-left:16px;margin-bottom:6px;'>"
+        + photo
+        + f"<h1 style='font-size:28px;margin:0;' data-rf='name'>{name}</h1>"
         + (f"<p style='font-size:13px;color:#444;margin:4px 0 0;overflow-wrap:anywhere;'>{contact}</p>" if contact else "")
         + "</div>"
     )
@@ -497,7 +675,9 @@ def _body_sections(
     compact_exp: bool = False,
     summary_title: str = "Professional Summary",
     skills_mode: str = "chips",
+    section_order: list[str] | None = None,
 ) -> str:
+    order = apply_section_order(order, section_order)
     out: list[str] = []
     for key in order:
         if key == "summary":
@@ -514,9 +694,9 @@ def _body_sections(
         elif key == "skills_grid":
             out.append(_skills_grid(resume, theme))
         elif key == "experience":
-            out.append(_section(theme, "Experience", _exp_html(resume, compact_exp)))
+            out.append(_section(theme, "Experience", _exp_html(resume, compact_exp), key="experience"))
         elif key == "experience_federal":
-            out.append(_section(theme, "Professional Experience", _exp_html(resume, False)))
+            out.append(_section(theme, "Professional Experience", _exp_html(resume, False), key="experience_federal"))
         elif key == "projects":
             out.append(_projects_html(resume, theme))
         elif key == "education":
@@ -596,7 +776,7 @@ _CLASSIC_ORDERS = {
 
 
 def render_html(resume: Resume, format_id: str, theme_id: str, recipe: dict | None = None,
-                page_size: str = "A4") -> str:
+                page_size: str = "A4", section_order: list[str] | None = None) -> str:
     """Render HTML. A validated recipe (Format Studio / community format)
     overrides layout, section order, skills style, summary title, and
     compactness — built-ins behave exactly as before.
@@ -614,55 +794,65 @@ def render_html(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
     skills_mode = (recipe or {}).get("skills_style", "chips")
     compact = bool((recipe or {}).get("compact", False))
     recipe_order = (recipe or {}).get("order")
-    name = _esc(resume.name) or "Your Name"
+    name = _rich(resume.name) or "Your Name"
     contact = _contact_line(resume)
+    photo_url = validate_photo(resume.photo)
 
     if layout == "banner":
         head = (
             f"<div data-page-size=\"{size}\" style=\"font-family:{theme['font_body']};color:#1a1a1a;max-width:{maxw}px;line-height:1.5;font-size:13px;\">"
-            f"<div style='background:{theme['primary']};color:#fff;padding:28px 24px;border-radius:12px;margin-bottom:6px;'>"
-            f"<h1 style='font-size:30px;margin:0;'>{name}</h1>"
+            f"<div data-section=\"contact\" style='background:{theme['primary']};color:#fff;padding:28px 24px;border-radius:12px;margin-bottom:6px;'>"
+            + (_photo_img(photo_url) if _photo_visible(fmt, layout) else "")
+            + f"<h1 style='font-size:30px;margin:0;' data-rf='name'>{name}</h1>"
             + (f"<p style='font-size:13px;margin:6px 0 0;opacity:0.92;'>{contact}</p>" if contact else "")
             + "</div>"
         )
         order = recipe_order or _LAYOUT_ORDERS.get(fmt["id"]) or _LAYOUT_ORDERS["banner"]
-        return page_rule + head + _body_sections(resume, theme, order, compact_exp=compact, summary_title=summary_title, skills_mode=skills_mode) + "</div>"
+        return page_rule + head + _body_sections(resume, theme, order, compact_exp=compact, summary_title=summary_title, skills_mode=skills_mode, section_order=section_order) + "</div>"
 
     if layout == "grid":
         head = (
             f"<div data-page-size=\"{size}\" style=\"font-family:{theme['font_body']};color:#1a1a1a;max-width:{maxw}px;line-height:1.6;font-size:13px;"
             f"border-left:8px solid {theme['accent']};padding-left:28px;\">"
-            f"<h1 style='font-size:32px;margin:0 0 2px;font-weight:800;'>{name}</h1>"
-            + (f"<p style='font-size:13px;color:#555;margin:0 0 4px;overflow-wrap:anywhere;'>{contact}</p>" if contact else "")
+            + (_photo_img(photo_url) if _photo_visible(fmt, layout) else "")
+            + f"<h1 style='font-size:32px;margin:0 0 2px;font-weight:800;' data-rf='name'>{name}</h1>"
+            + (f"<p data-section=\"contact\" style='font-size:13px;color:#555;margin:0 0 4px;overflow-wrap:anywhere;'>{contact}</p>" if contact else "")
         )
         order = recipe_order or _LAYOUT_ORDERS.get(fmt["id"]) or _LAYOUT_ORDERS["grid"]
-        return page_rule + head + _body_sections(resume, theme, order, compact_exp=compact, summary_title=summary_title, skills_mode=skills_mode) + "</div>"
+        return page_rule + head + _body_sections(resume, theme, order, compact_exp=compact, summary_title=summary_title, skills_mode=skills_mode, section_order=section_order) + "</div>"
 
     if layout == "academic":
         head = (
             f"<div data-page-size=\"{size}\" style=\"font-family:{theme['font_heading']};color:#1a1a1a;max-width:{maxw}px;line-height:1.65;font-size:14px;text-align:left;\">"
-            f"<h1 style='font-size:30px;margin:0;text-align:center;font-weight:normal;'>{name}</h1>"
-            + (f"<p style='font-size:13px;color:#555;margin:6px 0 0;text-align:center;overflow-wrap:anywhere;'>{contact}</p>" if contact else "")
+            f"<h1 style='font-size:30px;margin:0;text-align:center;font-weight:normal;' data-rf='name'>{name}</h1>"
+            + (f"<p data-section=\"contact\" style='font-size:13px;color:#555;margin:6px 0 0;text-align:center;overflow-wrap:anywhere;'>{contact}</p>" if contact else "")
             + f"<hr style='border:none;border-top:1px solid {theme['accent']};margin:14px 0;'/>"
         )
         order = recipe_order or _LAYOUT_ORDERS.get(fmt["id"]) or _LAYOUT_ORDERS["academic"]
-        return page_rule + head + _body_sections(resume, theme, order, compact_exp=compact, summary_title=summary_title, skills_mode=skills_mode) + "</div>"
+        return page_rule + head + _body_sections(resume, theme, order, compact_exp=compact, summary_title=summary_title, skills_mode=skills_mode, section_order=section_order) + "</div>"
 
     if layout == "sidebar":
         rail_sections = "".join(
-            part for part in [
+            _order_html(
+                ["contact", "skills", "education", "certs", "courses", "languages"],
+                [
                 _mini_block(theme, "Contact", contact.replace(" · ", "<br>")) if contact else "",
-                _mini_block(theme, "Skills", "<br>".join(f"<span data-rf='skills.{i}'>{_esc(s)}</span>" for i, s in enumerate(resume.skills))) if resume.skills else "",
-                _mini_block(theme, "Education", "<br>".join(f"<span data-rf='education.{i}.degree'>{_esc(e.degree)}</span>" + (f" — {_esc(e.school)}" if e.school else "") for i, e in enumerate(resume.education))) if resume.education else "",
-                _mini_block(theme, "Certifications", "<br>".join(f"<span data-rf='certifications.{i}'>{_esc(c)}</span>" for i, c in enumerate(resume.certifications))) if resume.certifications else "",
-                _mini_block(theme, "Courses", "<br>".join(f"<span data-rf='courses.{i}'>{_esc(c)}</span>" for i, c in enumerate(resume.courses))) if resume.courses else "",
-                _mini_block(theme, "Languages", f"<span data-rf='languages'>{_esc(', '.join(resume.languages))}</span>") if resume.languages else "",
-            ]
+                _mini_block(theme, "Skills", "<br>".join(f"<span data-rf='skills.{i}'>{_rich(s)}</span>" for i, s in enumerate(resume.skills)), key="skills") if resume.skills else "",
+                _mini_block(theme, "Education", "<br>".join(f"<span data-rf='education.{i}.degree'>{_rich(e.degree)}</span>" + (f" — <span data-rf='education.{i}.school'>{_rich(e.school)}</span>" if e.school else f"<span data-rf='education.{i}.school'></span>") + (f" <span data-rf='education.{i}.dates'>({_rich(e.dates)})</span>" if e.dates else f"<span data-rf='education.{i}.dates'></span>") for i, e in enumerate(resume.education)), key="education") if resume.education else "",
+                _mini_block(theme, "Certifications", "<br>".join(f"<span data-rf='certifications.{i}'>{_rich(c)}</span>" for i, c in enumerate(resume.certifications)), key="certs") if resume.certifications else "",
+                _mini_block(theme, "Courses", "<br>".join(f"<span data-rf='courses.{i}'>{_rich(c)}</span>" for i, c in enumerate(resume.courses)), key="courses") if resume.courses else "",
+                _mini_block(theme, "Languages", f"<span data-rf='languages'>{_rich(', '.join(resume.languages))}</span>", key="languages") if resume.languages else "",
+                ],
+                section_order,
+            )
         )
-        main = "".join([
-            f"<h1 style='font-size:26px;margin:0 0 4px;'>{name}</h1>",
+        main = "".join(
+            _order_html(
+                ["contact", "summary", "experience", "projects", "publications", "certs", "courses", "awards", "languages", "scholar"],
+                [
+            f"<div data-section=\"contact\"><h1 style='font-size:26px;margin:0 0 4px;' data-rf='name'>{name}</h1></div>",
             _summary_html(resume, theme),
-            _section(theme, "Experience", _exp_html(resume, False)),
+            _section(theme, "Experience", _exp_html(resume, False), key="experience"),
             _projects_html(resume, theme),
             _publications_html(resume, theme),
             _certs_html(resume, theme),
@@ -670,27 +860,37 @@ def render_html(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
             _awards_html(resume, theme),
             _languages_html(resume, theme),
             _scholar_html(resume, theme),
-        ])
+                ],
+                section_order,
+            )
+        )
         return (
             page_rule
             + f"<div data-page-size=\"{size}\" style=\"font-family:{theme['font_body']};color:#1a1a1a;max-width:{maxw}px;line-height:1.5;font-size:13px;\">"
             f"<table style='width:100%;border-collapse:collapse;'><tr>"
-            f"<td valign='top' style='width:32%;background:{theme['primary']};color:#fff;padding:20px 16px;border-radius:12px 0 0 12px;'>{rail_sections}</td>"
+            f"<td valign='top' style='width:32%;background:{theme['primary']};color:#fff;padding:20px 16px;border-radius:12px 0 0 12px;'>{(_photo_img(photo_url, 76, 'center') if _photo_visible(fmt, layout) else '')}{rail_sections}</td>"
             f"<td valign='top' style='padding:4px 0 4px 24px;'>{main}</td>"
             "</tr></table></div>"
         )
 
     if layout == "columns":
         rail = "".join(
-            part for part in [
-                _mini_block(theme, "Skills", "<br>".join(f"<span data-rf='skills.{i}'>{_esc(s)}</span>" for i, s in enumerate(resume.skills)), dark=False) if resume.skills else "",
-                _mini_block(theme, "Links", _links_block(resume), dark=False) if _links_block(resume) else "",
-                _mini_block(theme, "Education", "<br>".join(f"<span data-rf='education.{i}.degree'>{_esc(e.degree)}</span>" for i, e in enumerate(resume.education)), dark=False) if resume.education else "",
-            ]
+            _order_html(
+                ["skills", "contact", "education"],
+                [
+                _mini_block(theme, "Skills", "<br>".join(f"<span data-rf='skills.{i}'>{_rich(s)}</span>" for i, s in enumerate(resume.skills)), dark=False, key="skills") if resume.skills else "",
+                _mini_block(theme, "Links", _links_block(resume), dark=False, key="contact") if _links_block(resume) else "",
+                _mini_block(theme, "Education", "<br>".join(f"<span data-rf='education.{i}.degree'>{_rich(e.degree)}</span>" + (f" — <span data-rf='education.{i}.school'>{_rich(e.school)}</span>" if e.school else f"<span data-rf='education.{i}.school'></span>") + (f" <span data-rf='education.{i}.dates'>({_rich(e.dates)})</span>" if e.dates else f"<span data-rf='education.{i}.dates'></span>") for i, e in enumerate(resume.education)), dark=False, key="education") if resume.education else "",
+                ],
+                section_order,
+            )
         )
-        main = "".join([
+        main = "".join(
+            _order_html(
+                ["summary", "experience", "projects", "publications", "certs", "courses", "awards", "languages", "scholar"],
+                [
             _summary_html(resume, theme),
-            _section(theme, "Experience", _exp_html(resume, False)),
+            _section(theme, "Experience", _exp_html(resume, False), key="experience"),
             _projects_html(resume, theme),
             _publications_html(resume, theme),
             _certs_html(resume, theme),
@@ -698,12 +898,16 @@ def render_html(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
             _awards_html(resume, theme),
             _languages_html(resume, theme),
             _scholar_html(resume, theme),
-        ])
+                ],
+                section_order,
+            )
+        )
         return (
             page_rule
             + f"<div data-page-size=\"{size}\" style=\"font-family:{theme['font_body']};color:#1a1a1a;max-width:{maxw}px;line-height:1.5;font-size:13px;\">"
-            f"<div style='background:{theme['primary']};color:#fff;padding:24px;border-radius:12px;margin-bottom:14px;'>"
-            f"<h1 style='font-size:28px;margin:0;'>{name}</h1>"
+            f"<div data-section=\"contact\" style='background:{theme['primary']};color:#fff;padding:24px;border-radius:12px;margin-bottom:14px;'>"
+            + (_photo_img(photo_url) if _photo_visible(fmt, layout) else "")
+            + f"<h1 style='font-size:28px;margin:0;' data-rf='name'>{name}</h1>"
             + (f"<p style='font-size:13px;margin:6px 0 0;opacity:0.92;overflow-wrap:anywhere;'>{contact}</p>" if contact else "")
             + "</div>"
             f"<table style='width:100%;border-collapse:collapse;'><tr>"
@@ -715,21 +919,23 @@ def render_html(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
     # classic
     if recipe_order:
         order = recipe_order
-        return page_rule + _classic_head(resume, theme, maxw, size) + _body_sections(
+        return page_rule + _classic_head(resume, theme, maxw, size, photo=(_photo_img(photo_url) if _photo_visible(fmt, layout) else "")) + _body_sections(
             resume, theme, order, compact_exp=compact,
             summary_title=summary_title, skills_mode=skills_mode,
+            section_order=section_order,
         ) + "</div>"
     order = _CLASSIC_ORDERS.get(fmt["id"], _CLASSIC_ORDERS["harvard"])
     compact = fmt["id"] == "consulting"
     if fmt["id"] == "consulting":
         order = ["education", "summary", "experience", "skills", "projects", "courses", "certs", "publications", "awards", "languages", "scholar"]
-    return page_rule + _classic_head(resume, theme, maxw, size) + _body_sections(resume, theme, order, compact_exp=compact) + "</div>"
+    return page_rule + _classic_head(resume, theme, maxw, size, photo=(_photo_img(photo_url) if _photo_visible(fmt, layout) else "")) + _body_sections(resume, theme, order, compact_exp=compact, section_order=section_order) + "</div>"
 
 
-def _mini_block(theme: dict, title: str, body: str, dark: bool = True) -> str:
+def _mini_block(theme: dict, title: str, body: str, dark: bool = True, key: str = "") -> str:
     color = "#fff" if dark else theme["primary"]
+    anchor = f' data-section="{key}"' if key else ""
     return (
-        f"<div style='margin-bottom:18px;'><div style='font-size:11px;letter-spacing:1.5px;"
+        f"<div{anchor} style='margin-bottom:18px;'><div style='font-size:11px;letter-spacing:1.5px;"
         f"text-transform:uppercase;color:{color};font-weight:bold;margin-bottom:6px;'>{title}</div>"
         f"<div style='font-size:12px;line-height:1.6;'>{body}</div></div>"
     )
@@ -748,21 +954,22 @@ def _links_block(resume: Resume) -> str:
     return " &nbsp; ".join(x for x in icons if x)
 
 
-def _classic_head(resume: Resume, theme: dict, maxw: int = 800, size: str = "A4") -> str:
-    name = _esc(resume.name) or "Your Name"
+def _classic_head(resume: Resume, theme: dict, maxw: int = 800, size: str = "A4", photo: str = "") -> str:
+    name = _rich(resume.name) or "Your Name"
     contact = _contact_line(resume)
     return (
         f"<div data-page-size=\"{size}\" style=\"font-family:{theme['font_body']};color:#1a1a1a;max-width:{maxw}px;"
         "line-height:1.5;font-size:13px;\">"
-        f"<div style='border-left:6px solid {theme['accent']};padding-left:16px;margin-bottom:6px;'>"
-        f"<h1 style='font-size:28px;margin:0;'>{name}</h1>"
+        f"<div data-section=\"contact\" style='border-left:6px solid {theme['accent']};padding-left:16px;margin-bottom:6px;'>"
+        + photo
+        + f"<h1 style='font-size:28px;margin:0;' data-rf='name'>{name}</h1>"
         + (f"<p style='font-size:13px;color:#444;margin:4px 0 0;overflow-wrap:anywhere;'>{contact}</p>" if contact else "")
         + "</div>"
     )
 
 
 def render_docx(resume: Resume, format_id: str, theme_id: str, recipe: dict | None = None,
-                page_size: str = "A4") -> bytes:
+                page_size: str = "A4", section_order: list[str] | None = None) -> bytes:
     from io import BytesIO
 
     from docx import Document
@@ -800,23 +1007,33 @@ def render_docx(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
             r_id = part.relate_to(url, RT.HYPERLINK, is_external=True)
             hyperlink = OxmlElement("w:hyperlink")
             hyperlink.set(qn("r:id"), r_id)
-            new_run = OxmlElement("w:r")
-            r_pr = OxmlElement("w:rPr")
-            color = OxmlElement("w:color")
-            color.set(qn("w:val"), "0563C1")
-            r_pr.append(color)
-            underline = OxmlElement("w:u")
-            underline.set(qn("w:val"), "single")
-            r_pr.append(underline)
-            new_run.append(r_pr)
-            t = OxmlElement("w:t")
-            t.text = text
-            new_run.append(t)
-            hyperlink.append(new_run)
+            for chunk, bold, italic, uline in _rich_parts(text):
+                new_run = OxmlElement("w:r")
+                r_pr = OxmlElement("w:rPr")
+                color = OxmlElement("w:color")
+                color.set(qn("w:val"), "0563C1")
+                r_pr.append(color)
+                underline = OxmlElement("w:u")
+                underline.set(qn("w:val"), "single")
+                r_pr.append(underline)
+                if bold:
+                    r_pr.append(OxmlElement("w:b"))
+                if italic:
+                    r_pr.append(OxmlElement("w:i"))
+                if uline:
+                    dbl = OxmlElement("w:u")
+                    dbl.set(qn("w:val"), "double")
+                    r_pr.append(dbl)
+                new_run.append(r_pr)
+                t = OxmlElement("w:t")
+                t.set(qn("xml:space"), "preserve")
+                t.text = chunk
+                new_run.append(t)
+                hyperlink.append(new_run)
             paragraph._p.append(hyperlink)
 
         def plain_run(paragraph, text: str):
-            paragraph.add_run(text)
+            add_rich_runs(paragraph, text)
 
         p = doc.add_paragraph()
         first = True
@@ -840,15 +1057,72 @@ def render_docx(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
             else:
                 plain_run(p, value.strip())
 
+    _TAG_SPLIT_RE = re.compile(r"(</?(?:b|i|u)>)", re.IGNORECASE)
+
+    def _rich_parts(text: str | None) -> list[tuple[str, bool, bool, bool]]:
+        """Split text on inline tags into (chunk, bold, italic, underline)
+        runs. Powers both rich paragraphs and rich hyperlinks."""
+        parts: list[tuple[str, bool, bool, bool]] = []
+        bold = italic = uline = False
+        for part in _TAG_SPLIT_RE.split(text or ""):
+            low = part.lower()
+            if low == "<b>":
+                bold = True
+            elif low == "</b>":
+                bold = False
+            elif low == "<i>":
+                italic = True
+            elif low == "</i>":
+                italic = False
+            elif low == "<u>":
+                uline = True
+            elif low == "</u>":
+                uline = False
+            elif part:
+                parts.append((part, bold, italic, uline))
+        return parts
+
+    def add_rich_runs(paragraph, text: str, base_bold: bool = False, base_italic: bool = False) -> None:
+        for chunk, bold, italic, uline in _rich_parts(text):
+            run = paragraph.add_run(chunk)
+            run.bold = base_bold or bold
+            run.italic = base_italic or italic
+            run.underline = uline
+
+    def add_rich_para(text: str, style: str | None = None, bold: bool = False) -> None:
+        p = doc.add_paragraph(style=style) if style else doc.add_paragraph()
+        add_rich_runs(p, text, base_bold=bold)
+
+    def add_rich(text: str, style: str | None = None) -> None:
+        p = doc.add_paragraph(style=style) if style else doc.add_paragraph()
+        add_rich_runs(p, text)
+
     def add_summary(title: str = "Professional Summary") -> None:
         if resume.summary.strip():
             heading(title)
-            doc.add_paragraph(resume.summary)
+            add_rich(resume.summary)
+
+    def add_photo() -> None:
+        if not _photo_visible(fmt, layout):
+            return
+        url = validate_photo(resume.photo)
+        if not url:
+            return
+        try:
+            raw = base64.b64decode(url.split(",", 1)[1])
+        except (binascii.Error, ValueError, IndexError):
+            return
+        try:
+            p = doc.add_paragraph()
+            p.alignment = 1  # center
+            p.add_run().add_picture(BytesIO(raw), width=Mm(32))
+        except Exception:
+            pass
 
     def add_skills() -> None:
         if resume.skills:
             heading("Skills")
-            doc.add_paragraph(", ".join(resume.skills))
+            add_rich(", ".join(resume.skills))
 
     def add_experience(compact: bool = False, title: str = "Experience") -> None:
         if not resume.experience:
@@ -859,10 +1133,10 @@ def render_docx(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
             if job.dates:
                 head += f"  ({job.dates})"
             p = doc.add_paragraph()
-            run = p.add_run(head)
-            run.bold = True
+            add_rich_runs(p, head, base_bold=True)
+            bullet_style = "List Number" if getattr(job, "list_style", "bullets") == "numbers" else "List Bullet"
             for bullet in job.bullets if not compact else job.bullets[:3]:
-                doc.add_paragraph(bullet, style="List Bullet")
+                add_rich(bullet, style=bullet_style)
 
     def add_projects() -> None:
         if not resume.projects:
@@ -870,10 +1144,10 @@ def render_docx(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
         heading("Selected Projects")
         for proj in resume.projects:
             p = doc.add_paragraph()
-            run = p.add_run(proj.name)
-            run.bold = True
+            add_rich_runs(p, proj.name, base_bold=True)
             if proj.detail:
-                p.add_run(f" — {proj.detail}")
+                p.add_run(" — ")
+                add_rich_runs(p, proj.detail)
 
     def add_education() -> None:
         if not resume.education:
@@ -883,35 +1157,34 @@ def render_docx(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
             line = edu.degree + (f" — {edu.school}" if edu.school else "")
             if edu.dates:
                 line += f"  ({edu.dates})"
-            doc.add_paragraph(line)
+            add_rich_para(line)
 
     def add_certs() -> None:
         if not resume.certifications:
             return
         heading("Certifications & Licenses")
         for cert in resume.certifications:
-            doc.add_paragraph(cert, style="List Bullet")
+            add_rich_para(cert, style="List Bullet")
 
     def add_courses() -> None:
         if not resume.courses:
             return
         heading("Courses & Training")
         for course in resume.courses:
-            doc.add_paragraph(course, style="List Bullet")
+            add_rich_para(course, style="List Bullet")
 
     def add_publications() -> None:
         if not resume.publications:
             return
         heading("Publications")
         for pub in resume.publications:
-            line = pub.title
-            if pub.venue:
-                line += f" — {pub.venue}"
-            if pub.year:
-                line += f" ({pub.year})"
             p = doc.add_paragraph()
-            run = p.add_run(line)
-            run.bold = True
+            add_rich_runs(p, pub.title, base_bold=True)
+            if pub.venue:
+                p.add_run(" — ")
+                add_rich_runs(p, pub.venue)
+            if pub.year:
+                p.add_run(f" ({strip_inline_markup(pub.year)})")
             if pub.url:
                 p.add_run(f" — {pub.url}")
 
@@ -920,13 +1193,13 @@ def render_docx(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
             return
         heading("Awards & Honors")
         for award in resume.awards:
-            doc.add_paragraph(award, style="List Bullet")
+            add_rich_para(award, style="List Bullet")
 
     def add_languages() -> None:
         if not resume.languages:
             return
         heading("Languages")
-        doc.add_paragraph(", ".join(resume.languages))
+        add_rich_para(", ".join(resume.languages))
 
     def add_scholar() -> None:
         bits = [b for b in [resume.google_scholar, resume.orcid] if b]
@@ -934,65 +1207,102 @@ def render_docx(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
             return
         heading("Research Profiles")
         for bit in bits:
-            doc.add_paragraph(bit)
+            add_rich_para(bit)
+
+    def run_in_order(calls: list[tuple[str, Callable[[], None]]]) -> None:
+        """Execute section builders in the editor-requested order. Keys
+        follow the backend vocabulary; unmapped ones hold their slots."""
+        keys = [k for k, _ in calls]
+        by_key = dict(calls)
+        for key in apply_section_order(keys, section_order):
+            by_key[key]()
 
     layout = (recipe or {}).get("layout") or fmt.get("layout", "classic")
 
     if layout in ("sidebar", "columns"):
         # Two-column table: rail first, so screen readers and parsers that
         # linearise tables still meet contact and skills before experience.
+        add_photo()
         title = doc.add_paragraph()
-        run = title.add_run(resume.name or "Your Name")
-        run.bold = True
-        run.font.size = Pt(22)
-        run.font.color.rgb = rgb(theme["primary"])
+        add_rich_runs(title, resume.name or "Your Name", base_bold=True)
+        for run in title.runs:
+            run.font.size = Pt(22)
+            run.font.color.rgb = rgb(theme["primary"])
         add_contact_line()
         rail = doc.add_table(rows=1, cols=2)
         rail.autofit = True
         left, right = rail.cell(0, 0), rail.cell(0, 1)
-        for cell, blocks in (
-            (left, [("Contact", None), ("Skills", resume.skills), ("Education", [e.degree for e in resume.education]), ("Certifications", resume.certifications), ("Courses", resume.courses)]),
-            (right, []),
-        ):
-            for label, items in blocks:
-                if label == "Contact":
-                    continue
-                if not items:
-                    continue
-                cell.add_paragraph(label).runs[0].bold = True
-                for item in items:
-                    cell.add_paragraph(str(item), style="List Bullet")
-        p = right.add_paragraph()
-        run = p.add_run("Professional Experience")
-        run.bold = True
-        for job in resume.experience:
-            head = job.title + (f" — {job.company}" if job.company else "")
-            qp = right.add_paragraph()
-            qr = qp.add_run(head)
-            qr.bold = True
-            for bullet in job.bullets[:4]:
-                right.add_paragraph(bullet, style="List Bullet")
-        if resume.summary.strip():
+
+        def add_rail_block(label: str, items: list) -> None:
+            if not items:
+                return
+            left.add_paragraph(label).runs[0].bold = True
+            for item in items:
+                p = left.add_paragraph(style="List Bullet")
+                add_rich_runs(p, str(item))
+
+        def add_side_experience() -> None:
+            p = right.add_paragraph()
+            run = p.add_run("Professional Experience")
+            run.bold = True
+            for job in resume.experience:
+                head = job.title + (f" — {job.company}" if job.company else "")
+                qp = right.add_paragraph()
+                add_rich_runs(qp, head, base_bold=True)
+                bullet_style = "List Number" if getattr(job, "list_style", "bullets") == "numbers" else "List Bullet"
+                for bullet in job.bullets:
+                    bp = right.add_paragraph(style=bullet_style)
+                    add_rich_runs(bp, bullet)
+
+        def add_side_summary() -> None:
+            if not resume.summary.strip():
+                return
             p = right.add_paragraph()
             run = p.add_run("Summary")
             run.bold = True
-            right.add_paragraph(resume.summary)
-        if resume.projects:
+            add_rich_runs(right.add_paragraph(), resume.summary)
+
+        def add_side_projects() -> None:
+            if not resume.projects:
+                return
             p = right.add_paragraph()
             run = p.add_run("Selected Projects")
             run.bold = True
             for proj in resume.projects:
                 qp = right.add_paragraph()
-                qr = qp.add_run(proj.name)
-                qr.bold = True
+                add_rich_runs(qp, proj.name, base_bold=True)
                 if proj.detail:
-                    qp.add_run(f" — {proj.detail}")
+                    qp.add_run(" — ")
+                    add_rich_runs(qp, proj.detail)
+
+        run_in_order([
+            ("skills", lambda: add_rail_block("Skills", resume.skills)),
+            ("education", lambda: add_rail_block("Education", [
+                e.degree + (f" — {e.school}" if e.school else "") + (f" ({e.dates})" if e.dates else "")
+                for e in resume.education
+            ])),
+            ("certs", lambda: add_rail_block("Certifications", resume.certifications)),
+            ("courses", lambda: add_rail_block("Courses", resume.courses)),
+            ("publications", lambda: add_rail_block("Publications", [
+                p.title + (f" — {p.venue}" if p.venue else "") + (f" ({p.year})" if p.year else "") + (f" — {p.url}" if p.url else "")
+                for p in resume.publications
+            ])),
+            ("awards", lambda: add_rail_block("Awards & Honors", resume.awards)),
+            ("languages", lambda: add_rail_block("Languages", [", ".join(resume.languages)] if resume.languages else [])),
+            ("scholar", lambda: add_rail_block("Research Profiles", [b for b in [resume.google_scholar, resume.orcid] if b])),
+        ])
+        run_in_order([
+            ("experience", add_side_experience),
+            ("summary", add_side_summary),
+            ("projects", add_side_projects),
+        ])
     else:
+        add_photo()
         title = doc.add_paragraph()
-        run = title.add_run(resume.name or "Your Name")
-        run.bold = True
-        run.font.size = Pt(22)
-        run.font.color.rgb = rgb(theme["primary"])
+        add_rich_runs(title, resume.name or "Your Name", base_bold=True)
+        for run in title.runs:
+            run.font.size = Pt(22)
+            run.font.color.rgb = rgb(theme["primary"])
         add_contact_line()
         if recipe and recipe.get("order"):
             summary_title = recipe.get("summary_title", "Professional Summary")
@@ -1013,94 +1323,108 @@ def render_docx(resume: Resume, format_id: str, theme_id: str, recipe: dict | No
                 "languages": add_languages,
                 "scholar": add_scholar,
             }
-            for key in recipe["order"]:
+            for key in apply_section_order(list(recipe["order"]), section_order):
                 handler = handlers.get(key)
                 if handler:
                     handler()
         elif fmt["id"] in ("consulting", "oxford", "mentor", "counsel"):
-            add_education()
-            add_summary()
-            add_experience(compact=fmt["id"] == "consulting")
-            add_skills()
-            add_projects()
-            add_publications()
-            add_courses()
-            add_certs()
-            add_awards()
-            add_languages()
-            add_scholar()
+            run_in_order([
+                ("education", add_education),
+                ("summary", add_summary),
+                ("experience", lambda: add_experience(compact=fmt["id"] == "consulting")),
+                ("skills", add_skills),
+                ("projects", add_projects),
+                ("publications", add_publications),
+                ("courses", add_courses),
+                ("certs", add_certs),
+                ("awards", add_awards),
+                ("languages", add_languages),
+                ("scholar", add_scholar),
+            ])
         elif fmt["id"] in ("xyz", "sydney", "brand", "closer"):
-            add_summary("Highlights" if fmt["id"] in ("xyz", "brand", "closer") else "Professional Summary")
-            add_skills()
-            add_experience()
-            add_projects()
-            add_publications()
-            add_courses()
-            add_education()
-            add_certs()
-            add_awards()
-            add_languages()
-            add_scholar()
+            run_in_order([
+                ("summary", lambda: add_summary("Highlights" if fmt["id"] in ("xyz", "brand", "closer") else "Professional Summary")),
+                ("skills", add_skills),
+                ("experience", add_experience),
+                ("projects", add_projects),
+                ("publications", add_publications),
+                ("courses", add_courses),
+                ("education", add_education),
+                ("certs", add_certs),
+                ("awards", add_awards),
+                ("languages", add_languages),
+                ("scholar", add_scholar),
+            ])
         elif fmt["id"] in ("hybrid", "datawise", "engineer"):
-            add_skills()
-            add_summary()
-            add_experience()
-            add_projects()
-            add_publications()
-            add_courses()
-            add_education()
-            add_certs()
-            add_awards()
-            add_languages()
-            add_scholar()
+            run_in_order([
+                ("skills", add_skills),
+                ("summary", add_summary),
+                ("experience", add_experience),
+                ("projects", add_projects),
+                ("publications", add_publications),
+                ("courses", add_courses),
+                ("education", add_education),
+                ("certs", add_certs),
+                ("awards", add_awards),
+                ("languages", add_languages),
+                ("scholar", add_scholar),
+            ])
         elif fmt["id"] in ("medic", "people", "host"):
-            add_summary()
-            add_skills()
-            add_experience()
-            add_education()
-            add_certs()
-            add_courses()
-            add_projects()
-            add_publications()
-            add_awards()
-            add_languages()
-            add_scholar()
+            run_in_order([
+                ("summary", add_summary),
+                ("skills", add_skills),
+                ("experience", add_experience),
+                ("education", add_education),
+                ("certs", add_certs),
+                ("courses", add_courses),
+                ("projects", add_projects),
+                ("publications", add_publications),
+                ("awards", add_awards),
+                ("languages", add_languages),
+                ("scholar", add_scholar),
+            ])
         elif fmt["id"] == "geneva":
-            add_summary()
-            add_skills()
-            add_experience()
-            add_projects()
-            add_publications()
-            add_courses()
-            add_education()
-            add_certs()
-            add_awards()
-            add_languages()
-            add_scholar()
+            run_in_order([
+                ("summary", add_summary),
+                ("skills", add_skills),
+                ("experience", add_experience),
+                ("projects", add_projects),
+                ("publications", add_publications),
+                ("courses", add_courses),
+                ("education", add_education),
+                ("certs", add_certs),
+                ("awards", add_awards),
+                ("languages", add_languages),
+                ("scholar", add_scholar),
+            ])
         elif fmt["id"] == "federal":
-            add_summary()
-            add_skills()
-            add_experience(title="Professional Experience")
-            add_projects()
-            add_publications()
-            add_courses()
-            add_education()
-            add_certs()
-            add_awards()
-            add_languages()
-            add_scholar()
+            run_in_order([
+                ("summary", add_summary),
+                ("skills", add_skills),
+                ("experience", lambda: add_experience(title="Professional Experience")),
+                ("projects", add_projects),
+                ("publications", add_publications),
+                ("courses", add_courses),
+                ("education", add_education),
+                ("certs", add_certs),
+                ("awards", add_awards),
+                ("languages", add_languages),
+                ("scholar", add_scholar),
+            ])
         else:
-            add_education()
-            add_summary()
-            add_experience()
-            add_skills()
-            add_projects()
-            add_publications()
-            add_courses()
-            add_certs()
-            add_awards()
-            add_languages()
-            add_scholar()
+            run_in_order([
+                ("education", add_education),
+                ("summary", add_summary),
+                ("experience", add_experience),
+                ("skills", add_skills),
+                ("projects", add_projects),
+                ("publications", add_publications),
+                ("courses", add_courses),
+                ("certs", add_certs),
+                ("awards", add_awards),
+                ("languages", add_languages),
+                ("scholar", add_scholar),
+            ])
 
     buf = BytesIO()
     doc.save(buf)

@@ -35,6 +35,7 @@ class CommunityPostIn(BaseModel):
     resume: dict[str, Any] | None = None
     format_id: str = Field(default="", max_length=64)
     theme_id: str = Field(default="", max_length=64)
+    include_jd: bool = True
 
 
 class CommunityPostOut(BaseModel):
@@ -69,7 +70,7 @@ async def publish_story(body: CommunityPostIn, user: Annotated[dict, Depends(aut
             str(user["id"]), str(user.get("name") or "Anonymous"),
             body.company, body.role, body.job_description, body.outcome,
             body.story, list(body.changes or []), list(body.tips or []),
-            resume_data, body.format_id, body.theme_id,
+            resume_data, body.format_id, body.theme_id, body.include_jd,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))

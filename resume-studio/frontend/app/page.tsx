@@ -92,7 +92,7 @@ export default function HomePage() {
             </Magnet>
             <Link
               href="/editor"
-              className="px-2 py-2 text-sm font-semibold text-[var(--color-muted)] underline underline-offset-4 hover:text-[var(--color-ink)]"
+              className="inline-flex min-h-[44px] items-center px-2 py-2 text-sm font-semibold text-[var(--color-muted)] underline underline-offset-4 hover:text-[var(--color-ink)]"
             >
               or start from a blank page
             </Link>
@@ -115,7 +115,7 @@ export default function HomePage() {
               </p>
               <Link
                 href="/signup?next=/dashboard"
-                className="mt-4 inline-block text-sm font-semibold text-[var(--color-pine-deep)] underline underline-offset-4"
+                className="mt-4 inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--color-pine-deep)] underline underline-offset-4"
               >
                 Score my resume for free <Icon name="arrow_forward" />
               </Link>
@@ -178,7 +178,7 @@ export default function HomePage() {
             <h2 className="font-[family-name:var(--font-display)] text-2xl font-bold tracking-tight sm:text-3xl">
               Formats that survive the screen
             </h2>
-            <Link href="/signup?next=/builder" className="text-sm font-semibold text-[var(--color-pine-deep)] underline underline-offset-4">
+            <Link href="/signup?next=/builder" className="inline-flex min-h-[44px] items-center text-sm font-semibold text-[var(--color-pine-deep)] underline underline-offset-4">
               Open the gallery <Icon name="arrow_forward" />
             </Link>
           </div>
@@ -241,7 +241,7 @@ export default function HomePage() {
               <p className="font-[family-name:var(--font-display)] text-sm font-bold text-[var(--color-ember)] tabular-nums">{s.n}</p>
               <h3 className="mt-2 font-[family-name:var(--font-display)] text-lg font-bold">{s.t}</h3>
               <p className="mt-1 text-[15px] leading-[1.6] text-[var(--color-muted)]">{s.d}</p>
-              <Link href={`/signup?next=${s.href}`} className="mt-auto self-start pt-4 text-[13px] font-semibold text-[var(--color-pine-deep)] underline underline-offset-4">
+              <Link href={`/signup?next=${s.href}`} className="mt-auto inline-flex min-h-[44px] items-center self-start pt-4 text-[13px] font-semibold text-[var(--color-pine-deep)] underline underline-offset-4">
                 {s.cta} <Icon name="arrow_forward" />
               </Link>
             </li>
@@ -286,7 +286,7 @@ export default function HomePage() {
             { q: "What happens to my data?", a: "Your resumes stay in your account; community stories are anonymized and contact details are stripped server-side. Export any time, delete any time." },
           ].map((item) => (
             <details key={item.q} className="card glass group p-5">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-bold [&::marker]:hidden [&::-webkit-details-marker]:hidden">
+              <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 text-sm font-bold [&::marker]:hidden [&::-webkit-details-marker]:hidden">
                 <span>{item.q}</span>
                 <span aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-[var(--color-ink)] transition-transform duration-200 group-open:rotate-45">
                   <Icon name="add" />

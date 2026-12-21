@@ -2,7 +2,10 @@
   "ci": {
     "collect": {
       "url": ["http://localhost:3001/", "http://localhost:3001/login"],
-      "numberOfRuns": 1
+      "numberOfRuns": 1,
+      "settings": {
+        "chromeFlags": "--no-sandbox --disable-dev-shm-usage"
+      }
     },
     "assert": {
       "assertions": {

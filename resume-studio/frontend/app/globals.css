@@ -104,6 +104,37 @@ a,
   margin-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Pull-to-refresh and rubber-banding belong to documents, not to this
+   studio: the editor sheet and dialogs own their scroll, so the page
+   behind them never chains. Inner scrollers keep their own bounce. */
+html,
+body {
+  overscroll-behavior: none;
+}
+.overflow-auto {
+  overscroll-behavior: contain;
+}
+
+/* Fixed bottom chrome (undo toast, AI panels, notice) clears the home
+   indicator instead of sliding under it. */
+.fixed.bottom-4 {
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+/* Bottom sheets on mobile: wrapper padding grows by the inset so the
+   panel never sits under the home indicator. */
+div[role="dialog"].fixed {
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* Landscape phones: the main column clears the side notches. Desktop and
+   tablet widths keep their Tailwind gutters untouched. */
+@media (max-width: 639px) {
+  main {
+    padding-left: max(1rem, env(safe-area-inset-left, 0px));
+    padding-right: max(1rem, env(safe-area-inset-right, 0px));
+  }
+}
+
 body {
   color: var(--color-ink);
   background:
@@ -146,6 +177,9 @@ body {
   top: 1rem;
   left: 1rem;
   z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   border-radius: 4px;
   background: var(--color-pine-deep);
   color: #fff;
@@ -731,10 +765,28 @@ button.chip, a.chip { min-height: 44px; }
 }
 
 /* iOS zooms into inputs under 16px and never zooms back out — so coarse
-   pointers get 16px. No maximum-scale hacks; this fixes the cause. */
+   pointers get 16px on every form element, whatever class it carries.
+   No maximum-scale hacks; this fixes the cause. The same block lifts
+   pill buttons to 44px touch targets without enlarging desktop layout. */
 @media (pointer: coarse) {
+  input,
+  textarea,
+  select,
   .field-input {
     font-size: 16px;
+  }
+  .field-input {
+    min-height: 44px;
+  }
+  .btn-primary,
+  .btn-secondary {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  a.btn-primary,
+  a.btn-secondary {
+    display: inline-flex;
+    align-items: center;
   }
 }
 

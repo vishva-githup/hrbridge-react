@@ -349,7 +349,7 @@ export default function ProfilePage() {
                   <label className="text-xs font-semibold text-[var(--color-muted)]" htmlFor={`exp-bullets-${i}`}>Bullets <span className="font-normal">(one per line)</span></label>
                   <textarea id={`exp-bullets-${i}`} value={job.bullets.join("\n")} onChange={(e) => set({ experience: profile.experience.map((j, k) => (k === i ? { ...j, bullets: lines(e.target.value) } : j)) })} rows={3} placeholder="Led migration of reporting to dbt, cutting refresh time 60%" className="field-input mt-1" />
                 </div>
-                <button onClick={() => set({ experience: profile.experience.filter((_, k) => k !== i) })} className="mt-2 text-xs font-semibold text-[var(--color-ember-deep)] underline underline-offset-2">Remove role</button>
+                <button onClick={() => set({ experience: profile.experience.filter((_, k) => k !== i) })} className="mt-2 inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--color-ember-deep)] underline underline-offset-2">Remove role</button>
               </div>
             ))}
           </section>
@@ -378,7 +378,7 @@ export default function ProfilePage() {
                     <label className="text-xs font-semibold text-[var(--color-muted)]" htmlFor={`edu-dates-${i}`}>Dates</label>
                     <input id={`edu-dates-${i}`} value={edu.dates} onChange={(e) => set({ education: profile.education.map((d, k) => (k === i ? { ...d, dates: e.target.value } : d)) })} placeholder="2019" className="field-input mt-1" />
                   </div>
-                  <button onClick={() => set({ education: profile.education.filter((_, k) => k !== i) })} className="shrink-0 px-2 py-2 text-xs font-semibold text-[var(--color-ember-deep)] underline underline-offset-2">Remove</button>
+                  <button onClick={() => set({ education: profile.education.filter((_, k) => k !== i) })} className="inline-flex min-h-[44px] shrink-0 items-center px-2 py-2 text-xs font-semibold text-[var(--color-ember-deep)] underline underline-offset-2">Remove</button>
                 </div>
               </div>
             ))}
@@ -403,7 +403,7 @@ export default function ProfilePage() {
                   <label className="text-xs font-semibold text-[var(--color-muted)]" htmlFor={`proj-detail-${i}`}>What it proved</label>
                   <textarea id={`proj-detail-${i}`} value={project.detail} onChange={(e) => set({ projects: profile.projects.map((p, k) => (k === i ? { ...p, detail: e.target.value } : p)) })} rows={2} placeholder="Event-level Tableau dashboard that lifted activation 11%." className="field-input mt-1" />
                 </div>
-                <button onClick={() => set({ projects: profile.projects.filter((_, k) => k !== i) })} className="mt-2 text-xs font-semibold text-[var(--color-ember-deep)] underline underline-offset-2">Remove project</button>
+                <button onClick={() => set({ projects: profile.projects.filter((_, k) => k !== i) })} className="mt-2 inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--color-ember-deep)] underline underline-offset-2">Remove project</button>
               </div>
             ))}
           </section>

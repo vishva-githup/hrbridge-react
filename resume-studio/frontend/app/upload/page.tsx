@@ -313,7 +313,7 @@ export default function UploadPage() {
           ) : <span className="text-[var(--color-muted)]">Choose a <strong className="text-[var(--color-ink)]">PDF or Word</strong> file</span>}
         </label>
         <details className="mt-2 text-sm">
-          <summary className="cursor-pointer text-xs font-semibold underline underline-offset-4">Paste text or restore a backup instead</summary>
+          <summary className="inline-flex min-h-[44px] cursor-pointer items-center text-xs font-semibold underline underline-offset-4">Paste text or restore a backup instead</summary>
           <textarea value={startPasted} onChange={(e) => { lastInputRef.current = "paste"; setStartPasted(e.target.value); }} rows={4} aria-label="Paste resume text" placeholder="Paste resume text here…" className="field-input mt-2" />
           <label className="mt-2 block cursor-pointer text-xs font-semibold underline underline-offset-4">
             or restore from a backup file (.json)
@@ -357,7 +357,7 @@ export default function UploadPage() {
         <p className="mt-2 text-xs text-[var(--color-muted)]">Loading opens the design step first. Scoring is always a separate click on the score page.</p>
         </form>
         <details className="mt-3 text-sm">
-          <summary className="cursor-pointer text-xs font-semibold underline underline-offset-4">Import a community design</summary>
+          <summary className="inline-flex min-h-[44px] cursor-pointer items-center text-xs font-semibold underline underline-offset-4">Import a community design</summary>
           <p className="mt-2 text-xs text-[var(--color-muted)]">Paste a design recipe or upload its JSON file. Recipes are validated before saving. Raw HTML is never accepted. Imports stay private unless you choose to share them.</p>
           <input value={importName} onChange={(e) => setImportName(e.target.value)} placeholder="Design name (optional)" aria-label="Imported design name" className="field-input mt-2" />
           <textarea value={importText} onChange={(e) => { setImportText(e.target.value); setImportError(null); setImportDone(null); }} rows={4} aria-label="Paste design recipe JSON" placeholder='Paste the recipe JSON here, e.g. {"layout": "classic", ...}' className="field-input mt-2" />

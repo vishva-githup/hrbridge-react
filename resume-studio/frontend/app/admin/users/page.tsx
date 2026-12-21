@@ -13,6 +13,7 @@ export default function AdminUsersPage() {
   const [q, setQ] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [resetLinks, setResetLinks] = useState<Record<string, string>>({});
   const [loadedOnce, setLoadedOnce] = useState(false);
 
   const load = useCallback(async (query: string) => {
@@ -65,6 +66,19 @@ export default function AdminUsersPage() {
       setUsers((current) => current.map((x) => (x.id === u.id ? { ...x, is_admin: out.is_admin } : x)));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Update failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const makeResetLink = async (u: AdminUser) => {
+    setBusy(u.id);
+    setError(null);
+    try {
+      const out = await api.admin.createResetToken(u.id);
+      setResetLinks((prev) => ({ ...prev, [u.id]: `${window.location.origin}/reset-password?token=${out.token}` }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create a reset link");
     } finally {
       setBusy(null);
     }
@@ -130,7 +144,7 @@ export default function AdminUsersPage() {
             <p className="mt-1 text-xs tabular-nums text-[var(--color-muted)]">
               {u.resumes} resumes · {u.posts} stories
             </p>
-            <div className="mt-3">
+            <div className="mt-3 flex flex-wrap gap-2">
               <button
                 onClick={() => void toggle(u)}
                 disabled={busy === u.id || (me !== null && u.id === me.id)}
@@ -139,7 +153,20 @@ export default function AdminUsersPage() {
               >
                 {busy === u.id ? "…" : u.is_admin ? "Remove admin" : "Make admin"}
               </button>
+              <button
+                onClick={() => void makeResetLink(u)}
+                disabled={busy === u.id}
+                className="btn-secondary px-3 py-1.5 text-xs disabled:opacity-50"
+              >
+                Password reset link
+              </button>
             </div>
+            {resetLinks[u.id] ? (
+              <p className="mt-2 break-all text-xs text-[var(--color-muted)]">
+                Give this private link to the user (valid 1 hour):{" "}
+                <a href={resetLinks[u.id]} className="font-semibold underline underline-offset-2">{resetLinks[u.id]}</a>
+              </p>
+            ) : null}
           </article>
         ))}
       </div>

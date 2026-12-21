@@ -42,11 +42,16 @@ import { AuthGateFallback, useRequireAuth } from "@/components/RequireAuth";
 import { ShareRow } from "@/components/ShareRow";
 import { usePreviewEditing, applyFieldEdit, isRichField } from "@/components/usePreviewEditing";
 import { FormatSwatches } from "@/components/FormatSwatches";
+import { Field } from "@/components/editor/Field";
+import { SheetSectionMenu } from "@/components/editor/SheetSectionMenu";
+import { OverflowPanel } from "@/components/editor/OverflowPanel";
+import { FormatsDialog } from "@/components/editor/dialogs/FormatsDialog";
+import { LinksDialog } from "@/components/editor/dialogs/LinksDialog";
+import { TailorDialog } from "@/components/editor/dialogs/TailorDialog";
+import { ReviewDialog } from "@/components/editor/dialogs/ReviewDialog";
+import { HistoryDialog } from "@/components/editor/dialogs/HistoryDialog";
+import { BACKEND_TO_EDITOR, DEFAULT_ORDER, type SectionKey } from "@/components/editor/editorTypes";
 
-const HIDEABLE_SECTIONS = [
-  "summary", "skills", "experience", "projects", "education",
-  "certs", "courses", "publications", "awards", "languages", "scholar",
-];
 
 function useDebounced<T>(value: T, delay: number): T {
   const [current, setCurrent] = useState(value);
@@ -69,200 +74,9 @@ function friendlyError(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block">
-      <span className="text-xs font-semibold text-[var(--color-muted)]">{label}</span>
-      <div className="mt-1">{children}</div>
-    </label>
-  );
-}
 
-/** One document block: title, status, hint, body, and a section mini menu. */
-type SectionKey = "contact" | "summary" | "skills" | "experience" | "education" | "projects" | "publications" | "more";
-const DEFAULT_ORDER: SectionKey[] = ["contact", "summary", "skills", "experience", "education", "projects", "publications", "more"];
 
-/** Backend section keys (as rendered in the sheet's data-section anchors)
- * mapped onto the editor's eight sections. Scholar has no editor section
- * and gets no menu. */
-const BACKEND_TO_EDITOR: Record<string, SectionKey> = {
-  summary: "summary",
-  skills: "skills",
-  experience: "experience",
-  experience_federal: "experience",
-  education: "education",
-  projects: "projects",
-  publications: "publications",
-  certs: "more",
-  courses: "more",
-  awards: "more",
-  languages: "more",
-  contact: "contact",
-};
 
-/** The ⋮ mini menu pinned next to one rendered section on the sheet.
- * Reorder, hide, ask, and add live here now that the form cards are gone. */
-function SheetSectionMenu({
-  sectionKey, title, top, visible, open, onToggle, onClose,
-  canUp, canDown, onMoveUp, onMoveDown,
-  hideable, hidden = false, onHide, onShow = () => {}, onAsk,
-  actions,
-}: {
-  sectionKey: SectionKey;
-  title: string;
-  top: number;
-  visible: boolean;
-  open: boolean;
-  onToggle: () => void;
-  onClose: () => void;
-  canUp: boolean;
-  canDown: boolean;
-  onMoveUp: () => void;
-  onMoveDown: () => void;
-  hideable: boolean;
-  hidden?: boolean;
-  onHide: () => void;
-  onShow?: () => void;
-  onAsk: () => void;
-  actions: { label: string; run: () => void }[];
-}) {
-  const items: { label: string; run: () => void; disabled?: boolean }[] = [
-    { label: "Move up", run: onMoveUp, disabled: !canUp },
-    { label: "Move down", run: onMoveDown, disabled: !canDown },
-    hideable ? (hidden ? { label: "Show section", run: onShow } : { label: "Hide section", run: onHide }) : null,
-    { label: `Ask AI about ${title}`, run: onAsk },
-    ...actions.map((a) => ({ ...a, disabled: false as const })),
-  ].filter(Boolean) as { label: string; run: () => void; disabled?: boolean }[];
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const closeAndRefocus = () => {
-    onClose();
-    triggerRef.current?.focus({ preventScroll: true });
-  };
-  useEffect(() => {
-    if (!open) return;
-    const first = menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])');
-    first?.focus({ preventScroll: true });
-  }, [open]);
-  const onMenuKeys = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      closeAndRefocus();
-      return;
-    }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
-    const nodes = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? []);
-    if (nodes.length === 0) return;
-    const at = nodes.indexOf(document.activeElement as HTMLElement);
-    let next: HTMLElement;
-    if (e.key === "Home") next = nodes[0];
-    else if (e.key === "End") next = nodes[nodes.length - 1];
-    else if (e.key === "ArrowDown") next = nodes[(at + 1) % nodes.length];
-    else next = nodes[(at - 1 + nodes.length) % nodes.length];
-    next.focus();
-  };
-  return (
-    <div data-sheet-menu data-key={sectionKey} className="absolute right-2 z-20 no-print" style={{ top: top + 8 }}>
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={onToggle}
-        onKeyDown={(e) => { if (e.key === "Escape") closeAndRefocus(); }}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        aria-label={`Options for ${title} section`}
-        title={`Options for ${title}`}
-        className={`flex h-11 w-11 items-center justify-center rounded-full border border-[var(--color-line)] bg-white text-lg font-bold shadow-md transition-opacity ${visible || open ? "opacity-100" : "opacity-70 hover:opacity-100 focus-visible:opacity-100"}`}
-      >
-        <span aria-hidden="true">⋮</span>
-      </button>
-      {open ? (
-        <div
-          ref={menuRef}
-          role="menu"
-          tabIndex={-1}
-          aria-label={`${title} options`}
-          onKeyDown={onMenuKeys}
-          className="sheet-menu-pop absolute right-0 top-full z-30 mt-1 w-60 p-1"
-          style={{ background: "var(--color-card)", borderRadius: 6, boxShadow: "inset 0 0 0 1px rgb(30 41 59 / 0.1), 0 24px 48px -20px rgb(30 41 59 / 0.4)" }}
-        >
-          {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role="menuitem"
-              disabled={item.disabled}
-              onClick={() => { item.run(); closeAndRefocus(); }}
-              className="menu-hover block min-h-[44px] w-full px-3 py-2 text-left text-sm font-semibold disabled:opacity-50"
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-type DroppedEntry = { section?: string; label?: string; reason?: string; score?: number; chars?: number };
-
-function OverflowPanel({
-  plan,
-  targetPages,
-  hiddenSections,
-  onHide,
-}: {
-  plan: FitPlanSummary;
-  targetPages: number | null;
-  hiddenSections: string[];
-  onHide: (section: string) => void;
-}) {
-  const dropped = (Array.isArray(plan.dropped) ? (plan.dropped as DroppedEntry[]) : []).filter((d) => d && (d.label || d.section));
-  const fits = plan.fits !== false;
-  const overBy = typeof plan.chars_after === "number" && typeof plan.budget_chars === "number"
-    ? (plan.chars_after as number) - (plan.budget_chars as number)
-    : 0;
-  if (fits && dropped.length === 0) return null;
-  const hideable = Array.from(
-    new Set(dropped.map((d) => String(d.section ?? "")).filter((s) => HIDEABLE_SECTIONS.includes(s) && !hiddenSections.includes(s))),
-  );
-  return (
-    <div className="no-print card border-2 p-4" role="status" style={{ borderColor: "var(--color-marigold-deep)" }}>
-      <p className="text-sm font-bold text-[var(--color-ink)]">
-        {overBy > 0
-          ? `Still over budget by ~${overBy.toLocaleString()} characters after safe cuts`
-          : `✂ Trimmed to fit ${targetPages ?? "the"} page${(targetPages ?? 1) > 1 ? "s" : ""}. ${dropped.length} item${dropped.length === 1 ? "" : "s"} cut`}
-      </p>
-      <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]">
-        {overBy > 0
-          ? "The fitter kept every job non-empty and protected JD-matched lines. Hide a whole section below, raise the page budget, or switch to a bigger paper size."
-          : "Cuts are JD-priority: low-overlap lines went first, matched lines stayed. Hide a section to reclaim more room, or unhide sections above to spend it."}
-      </p>
-      {dropped.length > 0 ? (
-        <ul className="mt-2 space-y-1.5 text-[13px]">
-          {dropped.slice(0, 8).map((d, i) => (
-            <li key={i} className="rounded-xl bg-[var(--color-paper)] p-2.5">
-              <span className="font-semibold">{SECTION_LABELS[String(d.section ?? "")] ?? d.section ?? "Item"}: </span>
-              <span className="text-[var(--color-ink-soft)]">{String(d.label ?? "").slice(0, 110)}</span>
-              {d.reason ? <span className="block text-xs text-[var(--color-muted)]">{String(d.reason).slice(0, 160)}</span> : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {hideable.length > 0 ? (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-semibold text-[var(--color-muted)]">Hide a whole section instead:</span>
-          {hideable.map((section) => (
-            <button key={section} type="button" onClick={() => onHide(section)} className="chip border-2 border-[var(--color-marigold-deep)] bg-white text-[var(--color-marigold-deep)] transition-colors">
-              Hide {SECTION_LABELS[section] ?? section}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 const inputCls = "field-input";
 
@@ -901,17 +715,26 @@ export default function EditorPage() {
     setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
   }, [resume, jd, company, role]);
 
+  // Last successfully fetched input fingerprints. Identical inputs skip the
+  // network call entirely; the server also caches renders by content hash.
+  const lastRenderKeyRef = useRef("");
+  const lastScoreKeyRef = useRef("");
+  const lastRewriteKeyRef = useRef("");
+
   // Live preview: debounced render, always full (null budget) so every line
   // is present while the user edits in place, and field paths line up with
   // the resume exactly. The preview updates in the async callback below,
   // never sync here.
   useEffect(() => {
     if (!authed || !resume || formats.length === 0) return;
+    const renderKey = [resumeFingerprint(resume), formatId, themeId, pageSize, hiddenSections.join(","), renderOrder.join(","), jd].join("|");
+    if (renderKey === lastRenderKeyRef.current) return;
     let active = true;
     void api
       .render(resume, formatId, themeId, null, jd, null, pageSize, hiddenSections, renderOrder)
       .then((result) => {
         if (!active) return;
+        lastRenderKeyRef.current = renderKey;
         // A fresh render replaces the preview DOM. If the user is
         // mid-keystroke, defer this render instead of wiping their edit —
         // their commit or cancel fires a newer render with the final state.
@@ -962,12 +785,15 @@ export default function EditorPage() {
   // hides the strip instead of sync-clearing state here.
   useEffect(() => {
     if (!authed || !resume || !jd.trim()) return;
-    let active = true;
     const jdAtFetch = jd;
+    const scoreKey = `${resumeFingerprint(resume)}|${jdAtFetch}`;
+    if (scoreKey === lastScoreKeyRef.current) return;
+    let active = true;
     void api
       .score(resume, jd)
       .then((result) => {
         if (active) {
+          lastScoreKeyRef.current = scoreKey;
           setScore(result);
           setScoredForJd(jdAtFetch);
           setScoredForResume(resumeFingerprint(resume));
@@ -986,11 +812,16 @@ export default function EditorPage() {
   // Inline AI: one batched rewrite call per debounced resume.
   useEffect(() => {
     if (!authed || !resume) return;
+    const rewriteKey = `${resumeFingerprint(resume)}|${role}`;
+    if (rewriteKey === lastRewriteKeyRef.current) return;
     let active = true;
     void api
       .rewrite(resume, role)
       .then((result) => {
-        if (active) setRewrites(result);
+        if (active) {
+          lastRewriteKeyRef.current = rewriteKey;
+          setRewrites(result);
+        }
       })
       .catch(() => {
         /* AI panel hides itself when unavailable */
@@ -1659,7 +1490,7 @@ export default function EditorPage() {
       const suggestion = original && !dismissedRewrites.has(original) ? rewriteByOriginal.get(original) : undefined;
       if (!suggestion) return null;
       return (
-        <div className="no-print card fixed bottom-4 left-4 z-40 max-h-[45vh] w-[min(380px,calc(100vw-32px))] overflow-auto border-2 p-4" role="region" aria-label="AI rewrite options" style={{ borderColor: "var(--color-pine)" }} onMouseDown={(e) => e.preventDefault()}>
+        <div className="no-print card fixed bottom-4 left-4 z-40 max-h-[45dvh] w-[min(380px,calc(100vw-32px))] overflow-auto border-2 p-4" role="region" aria-label="AI rewrite options" style={{ borderColor: "var(--color-pine)" }} onMouseDown={(e) => e.preventDefault()}>
           <p className="text-sm font-bold">AI rewrite options <span className="font-normal text-[var(--color-muted)]">for this bullet</span></p>
           <div className="mt-2 space-y-2">
             {suggestion.variants.map((v) => (
@@ -1681,7 +1512,7 @@ export default function EditorPage() {
     }
     if (editingPath === "summary" && rewrites?.summary && rewrites.summary !== resume.summary && !dismissedRewrites.has(rewrites.summary)) {
       return (
-        <div className="no-print card fixed bottom-4 left-4 z-40 max-h-[45vh] w-[min(380px,calc(100vw-32px))] overflow-auto border-2 p-4" role="region" aria-label="AI summary suggestion" style={{ borderColor: "var(--color-pine)" }} onMouseDown={(e) => e.preventDefault()}>
+        <div className="no-print card fixed bottom-4 left-4 z-40 max-h-[45dvh] w-[min(380px,calc(100vw-32px))] overflow-auto border-2 p-4" role="region" aria-label="AI summary suggestion" style={{ borderColor: "var(--color-pine)" }} onMouseDown={(e) => e.preventDefault()}>
           <p className="text-sm font-bold">AI summary suggestion</p>
           <p className="mt-2 rounded-xl bg-[var(--color-paper)] p-3 text-sm">{rewrites.summary}</p>
           <div className="mt-2 flex gap-2">
@@ -1706,7 +1537,7 @@ export default function EditorPage() {
     if ((editingPath === "skills" || editingPath.startsWith("skills.")) && visibleScore && visibleScore.missing_keywords.length + visibleScore.missing_skills.length > 0) {
       const missing = Array.from(new Set([...visibleScore.missing_skills, ...visibleScore.missing_keywords])).slice(0, 12);
       return (
-        <div className="no-print card fixed bottom-4 left-4 z-40 max-h-[45vh] w-[min(380px,calc(100vw-32px))] overflow-auto border-2 p-4" role="region" aria-label="Missing skills you can add" style={{ borderColor: "var(--color-pine)" }} onMouseDown={(e) => e.preventDefault()}>
+        <div className="no-print card fixed bottom-4 left-4 z-40 max-h-[45dvh] w-[min(380px,calc(100vw-32px))] overflow-auto border-2 p-4" role="region" aria-label="Missing skills you can add" style={{ borderColor: "var(--color-pine)" }} onMouseDown={(e) => e.preventDefault()}>
           <p className="text-xs font-bold tracking-wide text-[var(--color-muted)] uppercase">Missing: tap to add to skills</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {missing.map((kw) => (
@@ -1882,15 +1713,15 @@ export default function EditorPage() {
   return (
     <div className="space-y-5">
       <div className="no-print sticky top-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--color-line)] bg-white/95 px-3 py-2 shadow-sm backdrop-blur">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <h1 className="truncate font-[family-name:var(--font-display)] text-lg font-bold tracking-tight">Edit your resume</h1>
           <p className="truncate text-xs text-[var(--color-muted)]">
             {editingPath
               ? "Editing sheet text. Enter saves, Esc cancels."
-              : <>Click sheet text to edit. Autosaves locally{savedAt ? <> · <Icon name="check" /> {savedAt}</> : ""}.</>}
+              : <>Click sheet text to edit. Autosaves on this device{savedAt ? <> · <Icon name="check" /> {savedAt}</> : ""}{libraryDocId ? " · Saved in library" : " · Not in library yet"}.</>}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {visibleScore ? (
             <span
               className="chip font-bold tabular-nums"
@@ -2163,46 +1994,7 @@ export default function EditorPage() {
       )}
 
       <div className="mx-auto mt-3 w-full max-w-4xl space-y-5">
-        {showFormats ? (
-          <div className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Change design">
-            <button type="button" aria-label="Close design picker" onClick={() => setShowFormats(false)} className="absolute inset-0 cursor-default bg-[var(--color-ink)] opacity-40" />
-            <div className="relative max-h-[85vh] w-full max-w-3xl overflow-auto rounded-[20px] bg-white p-5 shadow-xl">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="font-[family-name:var(--font-display)] text-base font-bold">Change design</h2>
-                  <p className="mt-0.5 text-xs text-[var(--color-muted)]">The preview updates instantly and shows every line. Page-fit trimming (if set) applies when you download Word; print-to-PDF prints this full preview.</p>
-                </div>
-                <button type="button" onClick={() => setShowFormats(false)} className="btn-secondary shrink-0 px-3 py-2 text-xs">Done</button>
-              </div>
-              <div className="mt-4 space-y-4">
-                <FormatSwatches
-                  formats={formats}
-                  themeId={themeId}
-                  resume={resume}
-                  selectedId={formatId}
-                  onPick={(id) => { setFormatId(id); void api.feedback("format_chosen", id).catch(() => undefined); }}
-                />
-                <Field label="Theme">
-                  <select value={themeId} onChange={(e) => { setThemeId(e.target.value); void api.feedback("theme_chosen", e.target.value).catch(() => undefined); }} className={inputCls}>
-                    {themes.map((t) => (
-                      <option key={t.id} value={t.id}>{t.name}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Paper size: preview + download">
-                  <select value={pageSize} onChange={(e) => setPageSize(e.target.value)} className={inputCls}>
-                    {(pageSizes.length > 0 ? pageSizes : [{ id: "A4", label: "A4 (210 × 297 mm)" }]).map((p) => (
-                      <option key={p.id} value={p.id}>{p.label}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Link href="/builder" className="btn-secondary block px-4 py-2 text-center text-sm">
-                  Open the design gallery <Icon name="arrow_forward" />
-                </Link>
-              </div>
-            </div>
-          </div>
-        ) : null}
+        {showFormats ? <FormatsDialog formatId={formatId} formats={formats} pageSize={pageSize} pageSizes={pageSizes} resume={resume} role={role} setFormatId={setFormatId} setPageSize={setPageSize} setShowFormats={setShowFormats} setThemeId={setThemeId} themeId={themeId} themes={themes} /> : null}
 
         <div className="editor-preview-col">
           <section aria-label="Live resume preview" className="card resume-sheet preview-editing relative overflow-visible">
@@ -2437,102 +2229,7 @@ export default function EditorPage() {
         </div>
       </div>
 
-      {showLinks ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Links and profiles">
-          <button type="button" aria-label="Close links and profiles" onClick={() => { setShowLinks(false); patch({ profiles: (resume?.profiles ?? []).filter((p) => p.handle?.trim() || p.url?.trim()) }); }} className="absolute inset-0 cursor-default bg-[var(--color-ink)] opacity-40" />
-          <div className="relative max-h-[85vh] w-full max-w-lg overflow-auto rounded-[20px] bg-white p-5 shadow-xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-[family-name:var(--font-display)] text-base font-bold">Links and profiles</h2>
-                <p className="mt-0.5 text-xs text-[var(--color-muted)]">LinkedIn, GitHub, your portfolio, Scholar, ORCID, and your socials. One link beats three. They render in the header of every format.</p>
-              </div>
-              <button type="button" onClick={() => { setShowLinks(false); patch({ profiles: (resume?.profiles ?? []).filter((p) => p.handle?.trim() || p.url?.trim()) }); }} className="btn-secondary shrink-0 px-3 py-2 text-xs">Done</button>
-            </div>
-            <p className="mt-3 text-xs font-semibold text-[var(--color-muted)]">Quick add</p>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {["LinkedIn", "GitHub", "Portfolio", "Google Scholar", "ORCID", "YouTube", "Instagram", "TikTok", "Snapchat", "X", "Facebook"].map((network) => {
-                const dedicated = network === "LinkedIn" ? Boolean(resume?.linkedin?.trim()) : network === "Portfolio" ? Boolean(resume?.website?.trim()) : false;
-                return (
-                  <button
-                    key={network}
-                    type="button"
-                    disabled={!resume || dedicated || resume.profiles.some((p) => p.network === network)}
-                    title={dedicated ? (network === "LinkedIn" ? "Your LinkedIn already shows from the contact field" : "Your website already shows from the contact field") : undefined}
-                    onClick={() => {
-                      patch({ profiles: [...(resume?.profiles ?? []), { network, handle: "", url: "" }] });
-                      // Land straight in the new row's handle input.
-                      window.setTimeout(() => {
-                        document.querySelector<HTMLInputElement>(`input[aria-label="${network} handle or URL"]`)?.focus();
-                      }, 60);
-                    }}
-                    className="chip border border-[var(--color-line)] bg-white transition-colors hover:border-[var(--color-ink)] disabled:opacity-40"
-                  >
-                    + {network}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="mt-1.5 text-xs text-[var(--color-muted)]">Coding and design profiles (LeetCode, HackerRank, Dribbble…) live in each row&apos;s dropdown.</p>
-            <div className="mt-2 space-y-2">
-              {(resume?.profiles ?? []).map((profile, i) => (
-                <div key={i} className="flex gap-2">
-                  <select
-                    value={KNOWN_NETWORKS.some((n) => n.id === profile.network) ? profile.network : "Other"}
-                    onChange={(e) => {
-                      const profiles = [...(resume?.profiles ?? [])];
-                      const nextNetwork = e.target.value;
-                      let nextProfile = { ...profile, network: nextNetwork };
-                      // Switching networks recomputes the URL from the handle
-                      // (or moves it into the URL slot for Other) so the old
-                      // network's link never silently stays in place.
-                      if (nextNetwork === "Other") {
-                        nextProfile = { ...nextProfile, handle: "", url: profile.url || profile.handle || "" };
-                      } else if (profile.handle) {
-                        nextProfile = { ...nextProfile, url: profileUrl(nextNetwork, profile.handle) };
-                      }
-                      profiles[i] = nextProfile;
-                      patch({ profiles });
-                    }}
-                    aria-label="Profile network"
-                    className={`${inputCls} max-w-40`}
-                  >
-                    {KNOWN_NETWORKS.map((n) => (
-                      <option key={n.id} value={n.id}>{n.label}</option>
-                    ))}
-                  </select>
-                  <input
-                    value={profile.handle || profile.url}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      const profiles = [...(resume?.profiles ?? [])];
-                      if (/^https?:\/\//i.test(raw.trim()) || profile.network === "Other") {
-                        profiles[i] = { ...profile, handle: "", url: raw.trim() };
-                      } else {
-                        profiles[i] = { ...profile, handle: raw.trim().replace(/^@/, ""), url: profileUrl(profile.network, raw) };
-                      }
-                      patch({ profiles });
-                    }}
-                    placeholder={KNOWN_NETWORKS.find((n) => n.id === profile.network)?.placeholder ?? "username or full URL"}
-                    aria-label={`${profile.network || "Profile"} handle or URL`}
-                    className={inputCls}
-                  />
-                  <button
-                    type="button"
-                    aria-label="Remove profile"
-                    onClick={() => patch({ profiles: (resume?.profiles ?? []).filter((_, j) => j !== i) })}
-                    className="btn-secondary shrink-0 px-3 text-sm"
-                  >
-                    <Icon name="close" />
-                  </button>
-                </div>
-              ))}
-            </div>
-            {(resume?.profiles ?? []).length === 0 ? (
-              <p className="mt-2 text-xs text-[var(--color-muted)]">No links yet. Add the one that proves your field.</p>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      {showLinks ? <LinksDialog patch={patch} resume={resume} role={role} setShowLinks={setShowLinks} /> : null}
 
       {fmtBar ? (
         (() => {
@@ -2626,7 +2323,7 @@ export default function EditorPage() {
           aria-modal="false"
           aria-label="Ask AI"
           tabIndex={-1}
-          className="toolbar-pop no-print fixed z-40 flex w-[min(360px,calc(100vw-16px))] max-h-[80vh] flex-col overflow-hidden rounded-2xl border border-[var(--color-line)] bg-white p-3 shadow-xl"
+          className="toolbar-pop no-print fixed z-40 flex w-[min(360px,calc(100vw-16px))] max-h-[80dvh] flex-col overflow-hidden rounded-2xl border border-[var(--color-line)] bg-white p-3 shadow-xl"
           style={{ top: askPanel.top, left: askPanel.left }}
         >
           <div className="flex items-start justify-between gap-2">
@@ -2760,240 +2457,9 @@ export default function EditorPage() {
         </div>
       ) : null}
 
-      {showTailor ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Tailor to this job">
-          <button type="button" aria-label="Close tailor results" onClick={() => setShowTailor(false)} className="absolute inset-0 cursor-default bg-[var(--color-ink)] opacity-40" />
-          <div className="relative max-h-[85vh] w-full max-w-lg overflow-auto rounded-[20px] bg-white p-5 shadow-xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-[family-name:var(--font-display)] text-base font-bold">Tailor to this job</h2>
-                <p className="mt-0.5 text-xs text-[var(--color-muted)]">Honest changes for this job post. Nothing invented, you accept per change.</p>
-              </div>
-              <button type="button" onClick={() => setShowTailor(false)} className="btn-secondary shrink-0 px-3 py-2 text-xs">Done</button>
-            </div>
-            {error ? <p role="alert" className="mt-3 rounded-xl border-2 border-[var(--color-ember)] px-3 py-2 text-xs text-[var(--color-ember-deep)]">{error}</p> : null}
-            {!jd.trim() ? <p className="mt-3 text-xs text-[var(--color-muted)]">Paste the job description above to unlock tailoring.</p> : null}
-            {jd.trim() && tailoring && !tailor ? <p role="status" className="mt-3 text-sm text-[var(--color-muted)]">Analyzing…</p> : null}
-            {jd.trim() && tailor ? (
-              <div className="mt-3 space-y-2">
-                <p className="text-xs font-semibold">{tailor.changes.length} proposed changes</p>
-                {tailor.changes.length === 0 ? (
-                  <div className="space-y-2">
-                    <p className="text-xs leading-relaxed text-[var(--color-muted)]">
-                      No honest changes found for this job post. Tailor only mirrors wording and skills that are actually in the post, so a very short post gives it nothing to work with. Paste the full job description, or check the score reasons to see what is holding the score back.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowTailor(false);
-                          const jdEl = document.getElementById("editor-jd");
-                          jdEl?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
-                          (jdEl as HTMLTextAreaElement | null)?.focus({ preventScroll: true });
-                        }}
-                        className="btn-secondary min-h-[44px] px-4 py-2 text-xs"
-                      >
-                        Paste a fuller job post
-                      </button>
-                      <Link href="/improve" onClick={() => setShowTailor(false)} className="btn-secondary inline-flex min-h-[44px] items-center px-4 py-2 text-xs">
-                        See score reasons
-                      </Link>
-                    </div>
-                  </div>
-                ) : null}
-                {tailorGroups.map(({ key: group, items }) => (
-                  <div key={group} className="space-y-2">
-                      <p className="text-[11px] font-bold tracking-widest text-[var(--color-muted)] uppercase">{group} · {items.length}</p>
-                      <ul className="space-y-2">
-                        {items.map(({ change, i }) => (
-                          <li key={i} className="rounded-xl bg-[var(--color-paper)] p-2.5 text-[13px]">
-                            <p className="font-bold">{change.where} <span className="font-normal text-[var(--color-muted)]">: {change.why}</span></p>
-                            <p className="mt-1 line-through decoration-[var(--color-ember)]">{change.before.slice(0, 140)}</p>
-                            <p className="mt-0.5"><Icon name="arrow_forward" /> {change.after.slice(0, 140)}</p>
-                            <div className="mt-1.5 flex flex-wrap gap-2">
-                              {!((change.type === "bullet" && change.job_index !== undefined && change.bullet_index !== undefined) || change.type === "summary" || change.type === "skills_reorder" || change.type === "skills_spelling") ? (
-                                <span className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--color-muted)]">Edit manually in sheet</span>
-                              ) : null}
-                              <button
-                                type="button"
-                                style={!((change.type === "bullet" && change.job_index !== undefined && change.bullet_index !== undefined) || change.type === "summary" || change.type === "skills_reorder" || change.type === "skills_spelling") ? { display: "none" } : undefined}
-                                onClick={() => {
-                                  const handled =
-                                    (change.type === "bullet" && change.job_index !== undefined && change.bullet_index !== undefined) ||
-                                    change.type === "summary" ||
-                                    change.type === "skills_reorder" ||
-                                    change.type === "skills_spelling";
-                                  if (!handled) {
-                                    setNotice("This change needs manual editing. Use View in sheet to make it yourself.");
-                                    return;
-                                  }
-                                  // Stale-proposal guard: View-in-sheet edits (or earlier
-                                  // accepts) may have moved the target since Tailor ran.
-                                  const plainTailor = (s: string) => s.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
-                                  let stale = false;
-                                  if (change.type === "bullet" && change.job_index !== undefined && change.bullet_index !== undefined) {
-                                    const cur = resume.experience[change.job_index]?.bullets[change.bullet_index];
-                                    stale = cur === undefined || plainTailor(cur) !== plainTailor(change.before);
-                                  } else if (change.type === "summary") {
-                                    stale = plainTailor(resume.summary) !== plainTailor(change.before);
-                                  } else if (change.type === "skills_reorder" || change.type === "skills_spelling") {
-                                    stale = plainTailor(resume.skills.join(", ")) !== plainTailor(change.before);
-                                  }
-                                  if (stale) {
-                                    setNotice("This part of your resume changed since Tailor ran, so this proposal may no longer match. Re-run Tailor to refresh it.");
-                                    return;
-                                  }
-                                  pushUndo("Tailor change undone", tailor);
-                                  if (change.type === "bullet" && change.job_index !== undefined && change.bullet_index !== undefined) {
-                                    const experience = [...resume.experience];
-                                    const bullets = [...experience[change.job_index].bullets];
-                                    bullets[change.bullet_index] = change.after;
-                                    experience[change.job_index] = { ...experience[change.job_index], bullets };
-                                    patch({ experience });
-                                  } else if (change.type === "summary") {
-                                    patch({ summary: change.after });
-                                  } else if (change.type === "skills_reorder" || change.type === "skills_spelling") {
-                                    patch({ skills: change.after.split(/,\s*/) });
-                                  }
-                                  setTailor({ ...tailor, changes: tailor.changes.filter((_, k) => k !== i) });
-                                  void api.feedback("rewrite_accepted", change.where.slice(0, 120)).catch(() => undefined);
-                                }}
-                                className="btn-primary min-h-[44px] px-2.5 py-1 text-xs"
-                              >
-                                Accept
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowTailor(false);
-                                  setTailorReopen(true);
-                                  if (change.type === "bullet" && change.job_index !== undefined && change.bullet_index !== undefined) {
-                                    editPath(`experience.${change.job_index}.bullets.${change.bullet_index}`, true);
-                                  } else if (change.type === "summary") {
-                                    editPath("summary", true);
-                                  } else {
-                                    jumpToBulletText(change.before);
-                                  }
-                                }}
-                                className="btn-secondary min-h-[44px] px-2.5 py-1 text-xs"
-                              >
-                                View in sheet
-                              </button>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                {tailor.changes.length > 0 ? (
-                  <button type="button" onClick={() => { pushUndo("Tailor changes restored", tailor); setTailor(null); setTailorReopen(false); }} className="min-h-[44px] text-xs font-semibold text-[var(--color-ember-deep)] underline underline-offset-2">Dismiss all</button>
-                ) : null}
-              </div>
-            ) : null}
-            {jd.trim() && !tailor && !tailoring ? (
-              <button type="button" onClick={() => runTailor()} className="btn-primary mt-3 min-h-[44px] px-4 py-2 text-sm">Run tailor</button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      {showTailor ? <TailorDialog tailorGroups={tailorGroups} editPath={editPath} error={error} jd={jd} jumpToBulletText={jumpToBulletText} patch={patch} pushUndo={pushUndo} reduceMotion={reduceMotion} resume={resume} role={role} runTailor={runTailor} score={score} setNotice={setNotice} setShowTailor={setShowTailor} setTailor={setTailor} setTailorReopen={setTailorReopen} tailor={tailor} tailoring={tailoring} /> : null}
 
-      {showReview ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Review and export">
-          <button type="button" aria-label="Close review and export" onClick={() => setShowReview(false)} className="absolute inset-0 cursor-default bg-[var(--color-ink)] opacity-40" />
-          <div className="relative max-h-[85vh] w-full max-w-lg overflow-auto rounded-[20px] bg-white p-5 shadow-xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-[family-name:var(--font-display)] text-base font-bold">Review and export</h2>
-                <p className="mt-0.5 text-xs text-[var(--color-muted)]">Check the score, then download or share. Nothing here rewrites your resume.</p>
-              </div>
-              <button type="button" onClick={() => setShowReview(false)} className="btn-secondary shrink-0 px-3 py-2 text-xs">Done</button>
-            </div>
-            {error ? <p role="alert" className="mt-3 rounded-xl border-2 border-[var(--color-ember)] px-3 py-2 text-xs text-[var(--color-ember-deep)]">{error}</p> : null}
-            {visibleScore ? (
-              <div className="mt-3 text-sm">
-                <p className="font-bold tabular-nums"><span className="font-[family-name:var(--font-display)] text-2xl" style={{ color: scoreColor }}>{visibleScore.score}</span> <span className="text-xs font-normal text-[var(--color-muted)]">/ 100</span></p>
-                {scoreStale ? <p role="status" className="mt-1 text-xs font-semibold text-[var(--color-marigold-deep)]">This score is from before your latest edits. It updates automatically in a moment.</p> : null}
-                <ul className="mt-2 space-y-2">
-                  {visibleScore.dimensions.map((dim) => (
-                    <li key={dim.key} className="flex items-baseline justify-between gap-3">
-                      <span className="text-[13px]"><strong>{dim.label}</strong> <span className="text-[var(--color-muted)]">: {dim.fix}</span></span>
-                      <span className="font-bold tabular-nums">{dim.score}</span>
-                    </li>
-                  ))}
-                </ul>
-                <Link href="/improve" className="mt-2 inline-block text-xs font-semibold underline underline-offset-2">Open the full fix list <Icon name="arrow_forward" /></Link>
-              </div>
-            ) : jd.trim().length >= 80 ? (
-              scoreError ? (
-                <p role="alert" className="mt-3 text-sm text-[var(--color-ember-deep)]">{scoreError} Close and reopen Review to retry, or edit the resume to trigger a rescore.</p>
-              ) : (
-                <p role="status" className="mt-3 text-sm text-[var(--color-muted)]">Scoring…</p>
-              )
-            ) : (
-              <p className="mt-3 text-sm text-[var(--color-muted)]">Paste the full job post to check the score. A short snippet scores on almost no keywords. Scoring is always a separate click on the score page.</p>
-            )}
-            <p role="status" className="mt-3 rounded-xl bg-[var(--color-paper)] p-2.5 text-xs">
-              {pageSize} · {formats.find((f) => f.id === formatId)?.name ?? formatId} · {targetPages ? `${targetPages} page${targetPages > 1 ? "s" : ""} budget` : "Free fit"}
-              {hiddenSections.length > 0 ? ` · Hidden: ${hiddenSections.map((s) => SECTION_LABELS[s] ?? s).join(", ")}` : ""}
-              {planDroppedCount > 0 ? ` · ${planDroppedCount} trimmed to fit` : ""}
-            </p>
-            {resume.photo ? (
-              <div role="note" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--color-paper)] p-2.5 text-xs">
-                <span>Sharing includes your photo.</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowReview(false);
-                    setMenuSection("contact");
-                    setNotice("Use Remove photo here in the contact strip to share without one.");
-                    window.setTimeout(() => {
-                      previewRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
-                      flashSectionNode("contact");
-                    }, 80);
-                  }}
-                  className="min-h-[44px] font-semibold underline underline-offset-2"
-                >
-                  Open photo controls
-                </button>
-              </div>
-            ) : null}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <DownloadMenu
-                resume={resume}
-                formatId={formatId}
-                themeId={themeId}
-                jd={jd}
-                targetPages={targetPages}
-                pageSize={pageSize}
-                hiddenSections={hiddenSections}
-                sectionOrder={renderOrder}
-                onError={setError}
-              />
-              <input
-                type="password"
-                value={sharePassword}
-                onChange={(e) => setSharePassword(e.target.value)}
-                placeholder="Optional share password"
-                aria-label="Optional share password"
-                autoComplete="off"
-                className="field-input max-w-[190px]"
-              />
-              <button type="button" onClick={() => void createShare()} className="btn-secondary min-h-[44px] px-5 py-2.5 text-sm">
-                Share link
-              </button>
-              <button type="button" onClick={() => exportJSON()} className="btn-secondary min-h-[44px] px-5 py-2.5 text-sm">
-                Backup (JSON)
-              </button>
-            </div>
-            {shareUrl ? (
-              <div role="status" className="notice-enter mt-3 space-y-1 text-sm">
-                <p className="font-semibold"><Icon name="check" /> Share link ready{shareProtected ? " (password-protected: recipients will be prompted)" : ""}:</p>
-                <ShareRow url={shareUrl} label={resume?.name ? `Resume: ${resume.name}` : "My resume"} onDismiss={() => setShareUrl(null)} />
-              </div>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      {showReview ? <ReviewDialog createShare={createShare} error={error} exportJSON={exportJSON} flashSectionNode={flashSectionNode} formatId={formatId} formats={formats} hiddenSections={hiddenSections} jd={jd} notice={notice} pageSize={pageSize} planDroppedCount={planDroppedCount} previewRef={previewRef} reduceMotion={reduceMotion} renderOrder={renderOrder} resume={resume} rewrites={rewrites} role={role} score={score} scoreColor={scoreColor} scoreError={scoreError} scoreStale={scoreStale} sectionOrder={sectionOrder} setError={setError} setMenuSection={setMenuSection} setNotice={setNotice} setSharePassword={setSharePassword} setShareUrl={setShareUrl} setShowReview={setShowReview} sharePassword={sharePassword} shareProtected={shareProtected} shareUrl={shareUrl} targetPages={targetPages} themeId={themeId} visibleScore={visibleScore} /> : null}
 
       {notice ? (
         <p role="status" aria-live="polite" className="no-print fixed bottom-4 left-4 z-50 max-w-[min(420px,calc(100vw-32px))] rounded-xl border border-[var(--color-line)] bg-white p-3 text-xs shadow-xl">
@@ -3019,84 +2485,7 @@ export default function EditorPage() {
         </button>
       ) : null}
 
-      {showHistory ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Version history">
-          <button type="button" aria-label="Close version history" onClick={() => setShowHistory(false)} className="absolute inset-0 cursor-default bg-[var(--color-ink)] opacity-40" />
-          <div className="relative max-h-[85vh] w-full max-w-lg overflow-auto rounded-[20px] bg-white p-5 shadow-xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-[family-name:var(--font-display)] text-base font-bold">Version history</h2>
-                <p className="mt-0.5 text-xs text-[var(--color-muted)]">Local snapshots. Restore any checkpoint in one click. Snapshots stay in this browser.</p>
-              </div>
-              <button type="button" onClick={() => setShowHistory(false)} className="btn-secondary shrink-0 px-3 py-2 text-xs">Done</button>
-            </div>
-            <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); setVersions(snapshotVersion(resume, versionLabel || `Snapshot ${versions.length + 1}`)); setVersionLabel(""); }}>
-              <input value={versionLabel} onChange={(e) => setVersionLabel(e.target.value)} placeholder="Label, e.g. before a big application" aria-label="Snapshot label" className={inputCls} />
-              <button
-                type="submit"
-                className="btn-secondary min-h-[44px] shrink-0 px-3 py-2 text-xs"
-              >
-                Save snapshot
-              </button>
-            </form>
-            {versions.length > 0 ? (
-              <ul className="mt-3 space-y-2">
-                {versions.slice(0, 8).map((v) => (
-                  <li key={v.id} className="flex items-center justify-between gap-2 rounded-xl bg-[var(--color-paper)] p-2.5 text-xs">
-                    <span className="min-w-0"><strong>{v.label}</strong> <span className="text-[var(--color-muted)]">{new Date(v.saved_at).toLocaleString()}</span></span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        pushUndo("Restore undone");
-                        setVersions(snapshotVersion(resume, `Before restore ${v.label}`));
-                        setResume(normalizeResume(v.resume));
-                        setShowHistory(false);
-                      }}
-                      className="min-h-[44px] shrink-0 px-2 font-semibold underline underline-offset-2"
-                    >
-                      Restore
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-3 text-xs text-[var(--color-muted)]">No snapshots yet. Save one before a big change and you can always come back.</p>
-            )}
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--color-line)] pt-3">
-              <span className="text-xs font-semibold text-[var(--color-muted)]">File backup:</span>
-              <button type="button" onClick={() => exportJSON()} className="btn-secondary min-h-[44px] px-3 py-1.5 text-xs">
-                Export JSON
-              </button>
-              <label
-                htmlFor="editor-json-input"
-                role="button"
-                className="btn-secondary inline-flex min-h-[44px] cursor-pointer items-center px-3 py-1.5 text-xs"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    document.getElementById("editor-json-input")?.click();
-                  }
-                }}
-                tabIndex={0}
-              >
-                Import JSON
-              </label>
-              <input
-                id="editor-json-input"
-                ref={fileRef}
-                type="file"
-                accept="application/json,.json"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void importJSON(file);
-                  e.target.value = "";
-                }}
-              />
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {showHistory ? <HistoryDialog exportJSON={exportJSON} fileRef={fileRef} importJSON={importJSON} pushUndo={pushUndo} resume={resume} role={role} setResume={setResume} setShowHistory={setShowHistory} setVersionLabel={setVersionLabel} setVersions={setVersions} versionLabel={versionLabel} versions={versions} /> : null}
     </div>
   );
 }

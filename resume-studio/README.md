@@ -5,14 +5,16 @@ at, score it against the job description the way an applicant tracking
 system reads it, get a concrete fix list, and export it in a proven
 format picked for exactly that job and company.
 
-Corporate HRBridge theme throughout: navy + bridge-blue app shell, 26
-formats (incl. HRBridge Corporate, Boardroom, Beacon, Meridian,
-Cornerstone, Pulse) and 16 corporate themes (incl. HRBridge Navy).
-A docked AI copilot (BYOK: OpenAI / Anthropic / Gemini / OpenRouter /
-Ollama / custom — keys stay in the browser, rules fallback with no key),
+Corporate HRBridge theme throughout: navy + bridge-blue app shell, a
+live format catalog (ATS-safe set plus labeled Creative set, incl.
+Harvard, Google XYZ, Consulting, Tech Hybrid; counts come from
+`/api/formats`, never hardcoded) and themed colorways.
+An AI copilot with server-held, admin-managed provider keys (built-in
+rules fallback when no provider is enabled — users never supply keys),
 an anonymized accepted-patterns library matched to any JD (no scraping,
-no personal data), a documents library, public share links with view
-stats, and Markdown export alongside DOCX / JSON / print-to-PDF.
+no personal data), an account document library plus device-local copies,
+public share links with view stats and optional passwords, and Markdown
+export alongside DOCX / JSON / print-to-PDF.
 
 ```
 resume (PDF/DOCX/TXT) ─┬─▶ parse ─▶ full resume (+projects, certs, links) ─┬─▶ ATS score vs JD ─▶ fix list
@@ -20,14 +22,16 @@ company + role + JD ────┘                                             
 from scratch (JD + company ─▶ blank resume ─▶ field-by-field editor with live preview + links)
 ```
 
-Sign up to keep every resume on your account — one tailored copy per
-job, reopenable on any device. The browser still keeps the working copy
-in `localStorage`, so the pages share one copy with or without login.
+Sign up to keep every resume you explicitly save on your account — one
+tailored copy per job, reopenable on any device. The browser also keeps
+an account-bound working copy in `localStorage` (bound to the signed-in
+account, hidden on sign-out, never shared with another account on the
+same browser) so unsaved edits survive reloads on that device.
 
-Everything is local and deterministic: rule-based parsing, scoring and
-suggestions, no accounts, no AI keys, no data leaving the machine. The
-browser keeps the resume in `localStorage` so the four pages share one
-copy without a database.
+Parsing, scoring and suggestions are deterministic and explainable.
+Accounts, sessions, saved resumes, profiles, community posts, provider
+keys, telemetry, and share snapshots live in Postgres; the working copy,
+device library, tracker, and editor preferences live in the browser.
 
 ## Run it
 
@@ -71,10 +75,13 @@ and no env files are needed for local use.
 
 ## How the ATS score works
 
-Six dimensions, weights in brackets: keyword match (30), skills coverage
+Seven dimensions, weights in brackets: keyword match (25), skills coverage
 (20), sections complete (15), experience relevance (15), measurable impact
-(10), readability & format (10). Verdicts: 75+ strong, 50+ fair, else
-needs work.
+(10), readability & format (5), authentic voice (10) — the last counts
+AI-typical writing fingerprints as counted lines, never a probability.
+Verdicts: 75+ strong, 50+ fair, else needs work. This is a deterministic
+ATS-style heuristic with an explainable breakdown — not any specific
+employer’s proprietary ATS.
 
 - Keywords are unigrams plus in-sentence bigrams (`stakeholder
   management`, not `testing 4`), stopwords removed, plurals stemmed
@@ -203,10 +210,11 @@ clearable from the browser store; signing in does not move it.
 - Word import reads `.docx` only — legacy `.doc` is rejected with a
   message telling you to re-save. Image-only PDF scans need OCR first;
   the upload says so instead of scoring silence.
-- Signed out, everything stays local: the working resume lives in
-  `localStorage` and parsed uploads live in server memory (a backend
-  restart forgets uploads). Signed in, every resume you save goes to your
-  account library with its company, role and JD — open, duplicate or
-  delete any of them per job, on any device.
+- The app requires sign-in. The working resume lives in account-bound
+  browser storage (hidden after sign-out, restored for the same account);
+  parsed uploads are not stored server-side until you save the resume.
+  Resumes you save to your account library carry company, role, JD, and
+  chosen format/theme — open, duplicate or delete any of them per job,
+  on any device. Device-only library copies never sync.
 - The improvement engine never invents numbers, names or jobs. Where a
   fix needs a fact only you know, it leaves a `[bracketed prompt]`.

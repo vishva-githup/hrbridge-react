@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import os
 import re
+import secrets
 import time
 from typing import Annotated
 
@@ -242,11 +243,88 @@ def change_password(user_id: str, current_password: str, new_password: str) -> d
         raise ValueError("Wrong password.")
     if verify_password(new_password, str(row.get("password_hash") or "")):
         raise ValueError("The new password must be different.")
+    # Atomic: a changed hash with live old sessions (or vice versa) must
+    # never be the surviving state.
+    store.execute_tx([
+        ("UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(new_password), user_id)),
+        ("DELETE FROM sessions WHERE user_id = %s", (user_id,)),
+    ])
+    return {"ok": True}
+
+
+def delete_account(user_id: str, password: str) -> dict:
+    """Erase the account and everything it owns. Password-gated like the
+    email change; the last remaining admin cannot be deleted (the studio
+    would be left with no way back in). Sessions, profile, resumes,
+    career graph, and community posts cascade from the users row;
+    learning events and request-log rows keyed by user id are erased
+    explicitly. Raises ValueError."""
+    row = store.fetchone("SELECT id, email, password_hash, is_admin FROM users WHERE id = %s", (user_id,))
+    if row is None or not verify_password(password or "", str(row.get("password_hash") or "")):
+        raise ValueError("Wrong password.")
+    if row.get("is_admin"):
+        remaining = store.fetchone("SELECT COUNT(*) AS c FROM users WHERE is_admin = 1 AND id != %s", (user_id,))
+        if int((remaining or {}).get("c") or 0) == 0:
+            raise ValueError("This is the last admin account. Promote another admin first, then delete this one.")
+    # Atomic erasure: learning events, request logs, owned shares,
+    # account-owned custom formats and their votes, community votes cast
+    # under this account id, then the user row (cascading sessions,
+    # profile, resumes, career graph, community posts). A failure anywhere
+    # rolls the whole deletion back instead of leaving a half-erased user.
+    store.execute_tx([
+        ("DELETE FROM ai_events WHERE user_id = %s", (user_id,)),
+        ("DELETE FROM request_log WHERE user_id = %s", (user_id,)),
+        ("DELETE FROM shares WHERE user_id = %s", (user_id,)),
+        ("DELETE FROM custom_format_votes WHERE format_id IN (SELECT id FROM custom_formats WHERE owner_key = %s) OR owner_key = %s",
+         (f"user:{user_id}", user_id)),
+        ("DELETE FROM custom_formats WHERE owner_key = %s", (f"user:{user_id}",)),
+        ("DELETE FROM community_post_votes WHERE owner_key = %s", (user_id,)),
+        ("DELETE FROM users WHERE id = %s", (user_id,)),
+    ])
+    return {"ok": True}
+
+
+_RESET_TTL_SECONDS = 3600
+
+
+def create_password_reset(user_id: str) -> dict:
+    """Admin-issued reset token. There is no mail server, so the studio
+    admin generates the link and hands it to the user out-of-band. Only the
+    SHA-256 of the token is stored; the plaintext is returned once."""
+    row = store.fetchone("SELECT id FROM users WHERE id = %s", (user_id,))
+    if row is None:
+        raise ValueError("No such user.")
+    token = secrets.token_urlsafe(32)
+    expires_at = store.now() + _RESET_TTL_SECONDS
     store.execute(
-        "UPDATE users SET password_hash = %s WHERE id = %s",
-        (hash_password(new_password), user_id),
+        "DELETE FROM password_resets WHERE user_id = %s AND used_at IS NULL", (user_id,),
     )
-    store.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
+    store.execute(
+        "INSERT INTO password_resets (token_hash, user_id, expires_at, used_at, created_at)"
+        " VALUES (%s, %s, %s, NULL, %s)",
+        (_token_hash(token), user_id, expires_at, store.now()),
+    )
+    return {"token": token, "expires_at": expires_at}
+
+
+def reset_password(token: str, new_password: str) -> dict:
+    """Consume a reset token: set the new password everywhere consistently
+    (hash change, sessions revoked, token marked used in one transaction)."""
+    if len(new_password or "") < 8:
+        raise ValueError("Passwords need at least 8 characters.")
+    token_hash = _token_hash(token or "")
+    row = store.fetchone(
+        "SELECT user_id, expires_at, used_at FROM password_resets WHERE token_hash = %s",
+        (token_hash,),
+    )
+    if row is None or row.get("used_at") is not None or float(row.get("expires_at") or 0) < store.now():
+        raise ValueError("This reset link is invalid or has expired. Ask the administrator for a new one.")
+    user_id = str(row["user_id"])
+    store.execute_tx([
+        ("UPDATE users SET password_hash = %s WHERE id = %s", (hash_password(new_password), user_id)),
+        ("DELETE FROM sessions WHERE user_id = %s", (user_id,)),
+        ("UPDATE password_resets SET used_at = %s WHERE token_hash = %s", (store.now(), token_hash)),
+    ])
     return {"ok": True}
 
 

@@ -49,6 +49,21 @@ async def logout(authorization: Annotated[str | None, Header()] = None):
     return {"ok": True}
 
 
+class ResetPasswordRequest(BaseModel):
+    token: str = ""
+    new_password: str = ""
+
+
+@router.post("/auth/reset-password")
+async def reset_password(body: ResetPasswordRequest):
+    """Consume an admin-issued reset token. Public by necessity (the user
+    has no session), but the single-use, one-hour token is the credential."""
+    try:
+        return auth.reset_password(body.token, body.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
 def _read_profile(user_id: str) -> Profile:
     from app import db as store
 
@@ -129,5 +144,19 @@ async def change_name(body: ChangeNameRequest, user: Annotated[dict, Depends(aut
     """Change your own display name. Display-only — sessions stay valid."""
     try:
         return auth.change_name(str(user["id"]), body.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = ""
+
+
+@router.delete("/auth/me")
+async def delete_account(body: DeleteAccountRequest, user: Annotated[dict, Depends(auth.get_current_user)]):
+    """Erase the signed-in account and everything it owns (password-gated).
+    Sessions die with the user row, so every device is signed out."""
+    try:
+        return auth.delete_account(str(user["id"]), body.password)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))

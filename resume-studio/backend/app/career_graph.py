@@ -226,9 +226,14 @@ def voice_profile(resume: Resume) -> dict:
     }
 
 
-def gap_map(resume: Resume, winning: dict) -> dict:
-    """Gap map (item 13): missing winner skills sorted into addressable
-    with evidence, bridgeable with a project, and never-claim."""
+def gap_map(resume: Resume, winning: dict, job_description: str = "") -> dict:
+    """Gap map (item 13): missing skills sorted into addressable with
+    evidence, bridgeable with a project, and never-claim.
+
+    Primary source is the actual job post: its weighted keywords that the
+    resume does not prove. Community winning-profile skills are merged in
+    as a secondary signal, never the only one — a JD with no matching
+    community stories must still produce a real gap map."""
     have = {s.lower() for s in (resume.skills or []) if s}
     resume_text = " ".join(
         [resume.summary or ""]
@@ -236,8 +241,29 @@ def gap_map(resume: Resume, winning: dict) -> dict:
         + [f"{p.name} {p.detail}" for p in (resume.projects or [])]
     ).lower()
     addressable, bridge, never = [], [], []
-    for item in (winning.get("typical_skills", []) or [])[:12]:
+    terms: list[str] = []
+    seen_terms: set[str] = set()
+    if (job_description or "").strip():
+        try:
+            from app.ats import _jd_skills, _keywords
+
+            for skill in _jd_skills(job_description):
+                if skill.lower() not in seen_terms:
+                    seen_terms.add(skill.lower())
+                    terms.append(skill)
+            for word, _weight in _keywords(job_description):
+                low = word.lower()
+                if low not in seen_terms and len(low) > 2:
+                    seen_terms.add(low)
+                    terms.append(word)
+        except Exception:  # noqa: BLE001 - gap analysis must never block on JD parsing
+            pass
+    for item in (winning.get("typical_skills", []) or []):
         term = str(item.get("term", ""))
+        if term and term.lower() not in seen_terms:
+            seen_terms.add(term.lower())
+            terms.append(term)
+    for term in terms[:16]:
         if not term or term.lower() in have:
             continue
         if term.lower() in resume_text:

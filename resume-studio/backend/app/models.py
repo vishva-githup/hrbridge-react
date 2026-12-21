@@ -1,7 +1,17 @@
 """Shared shapes: the parsed resume, the ATS verdict, the improvement plan."""
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field
+
+
+_INLINE_TAG_RE = re.compile(r"</?(?:b|i|u)>", re.IGNORECASE)
+
+
+def strip_inline_markup(text: str | None) -> str:
+    """Plain text back: the editor stores <b>/<i>/<u> for rendering, but
+    parsers, scorers and matchers must never see the tags."""
+    return _INLINE_TAG_RE.sub("", text or "")
 
 
 class ExperienceItem(BaseModel):
@@ -9,6 +19,7 @@ class ExperienceItem(BaseModel):
     company: str = ""
     dates: str = ""
     bullets: list[str] = Field(default_factory=list)
+    list_style: Literal["bullets", "numbers"] = "bullets"
 
 
 class EducationItem(BaseModel):
@@ -58,9 +69,49 @@ class Resume(BaseModel):
     languages: list[str] = Field(default_factory=list)
     google_scholar: str = ""
     orcid: str = ""
+    photo: str = ""
     profiles: list[ProfileLink] = Field(default_factory=list)
     raw_text: str = ""
     sections_found: list[str] = Field(default_factory=list)
+
+    def plain(self) -> "Resume":
+        """Copy with inline formatting tags removed, for parsers, scorers
+        and matchers. Rendering keeps the tags; measurement never sees them."""
+        from copy import deepcopy
+
+        clean = deepcopy(self)
+        clean.name = strip_inline_markup(clean.name)
+        clean.email = strip_inline_markup(clean.email)
+        clean.phone = strip_inline_markup(clean.phone)
+        clean.location = strip_inline_markup(clean.location)
+        clean.linkedin = strip_inline_markup(clean.linkedin)
+        clean.website = strip_inline_markup(clean.website)
+        clean.summary = strip_inline_markup(clean.summary)
+        clean.skills = [strip_inline_markup(s) for s in clean.skills]
+        for job in clean.experience:
+            job.title = strip_inline_markup(job.title)
+            job.company = strip_inline_markup(job.company)
+            job.bullets = [strip_inline_markup(b) for b in job.bullets]
+        for edu in clean.education:
+            edu.degree = strip_inline_markup(edu.degree)
+            edu.school = strip_inline_markup(edu.school)
+            edu.dates = strip_inline_markup(edu.dates)
+        for proj in clean.projects:
+            proj.name = strip_inline_markup(proj.name)
+            proj.detail = strip_inline_markup(proj.detail)
+        for pub in clean.publications:
+            pub.title = strip_inline_markup(pub.title)
+            pub.venue = strip_inline_markup(pub.venue)
+            pub.year = strip_inline_markup(pub.year)
+        clean.certifications = [strip_inline_markup(c) for c in clean.certifications]
+        clean.courses = [strip_inline_markup(c) for c in clean.courses]
+        clean.awards = [strip_inline_markup(a) for a in clean.awards]
+        clean.languages = [strip_inline_markup(lang) for lang in clean.languages]
+        for p in clean.profiles:
+            p.network = strip_inline_markup(p.network)
+            p.handle = strip_inline_markup(p.handle)
+            p.url = strip_inline_markup(p.url)
+        return clean
 
 
 class Profile(BaseModel):

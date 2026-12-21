@@ -61,11 +61,28 @@ def _bump(scope: str, key: str, positive: bool) -> None:
         )
 
 
+def _is_test_account(user_key: str | None) -> bool:
+    """Test/suite accounts must not teach the global model: their traffic is
+    synthetic (hundreds of accounts from the test suites), and crowd weights
+    learned from it would be fiction dressed as consensus."""
+    if not user_key:
+        return False
+    try:
+        row = store.fetchone("SELECT email FROM users WHERE id = %s", (user_key,))
+    except Exception:  # noqa: BLE001 - lookup failure must not break feedback
+        return False
+    if not row:
+        return False
+    email = str(row.get("email") or "").lower()
+    return email.startswith("testuser") or email == "suite-runner@example.com"
+
+
 def record_feedback(user_key: str | None, kind: str, key: str, positive: bool) -> None:
     """One user action becomes permanent, bounded learning — globally and
     for this user. Unknown kinds are stored but never scored."""
     log_event(user_key, kind, key, "up" if positive else "down")
-    _bump("global", f"{kind}:{key}", positive)
+    if not _is_test_account(user_key):
+        _bump("global", f"{kind}:{key}", positive)
     if user_key:
         _bump(f"user:{user_key}", f"{kind}:{key}", positive)
 
@@ -101,7 +118,10 @@ def insights(user_key: str | None) -> dict:
         for row in rows
         if (int(row["p"] or 0) + int(row["n"] or 0)) > 0
     ]
-    total = store.fetchone("SELECT COUNT(*) AS c FROM ai_events")
+    total = store.fetchone(
+        "SELECT COUNT(*) AS c FROM ai_events WHERE user_id IS NULL OR user_id NOT IN"
+        " (SELECT id FROM users WHERE left(email, 8) = 'testuser' OR email = 'suite-runner@example.com')"
+    )
     mine = (
         store.fetchone("SELECT COUNT(*) AS c FROM ai_events WHERE user_id = %s", (user_key,))
         if user_key

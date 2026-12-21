@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
-    "@lhci/cli": "^0.16.1",
+    "@lhci/cli": "^0.18.0",
     "@playwright/test": "^1.65.1",
     "@reticlehq/next": "^3.5.0",
     "@reticlehq/react": "^3.5.0",

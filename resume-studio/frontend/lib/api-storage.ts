@@ -235,6 +235,24 @@ export function signedIn(): boolean {
   return getToken().length > 10;
 }
 
+/** First-party funnel beacon: milestones otherwise never leave the device,
+ * so drop-off between upload, score, edit, and design is invisible
+ * server-side. Fire-and-forget; failures are silent by design. */
+export function beaconEvent(kind: Milestone | "export_print", fingerprint = ""): void {
+  try {
+    const tok = getToken();
+    if (!tok) return;
+    void fetch("/backend/events/milestone", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, fingerprint }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    /* beacon unavailable — progress stays device-local only */
+  }
+}
+
 export function markMilestone(kind: Milestone, fp: string): void {
   try {
     const raw = readWorkspaceKey(MILESTONES_KEY);
@@ -244,6 +262,7 @@ export function markMilestone(kind: Milestone, fp: string): void {
   } catch {
     /* storage unavailable — progress simply stays unmarked */
   }
+  beaconEvent(kind, fp);
 }
 
 export function flowProgress(): FlowProgress {

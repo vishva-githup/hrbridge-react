@@ -127,7 +127,7 @@ function LoginForm() {
           No account yet? <Link href={params.get("next") ? `/signup?next=${encodeURIComponent(next)}` : "/signup"} className="font-semibold underline underline-offset-2">Create one</Link>
         </p>
         <p className="text-center text-xs leading-relaxed text-[var(--color-muted)]">
-          Forgot your password? Self-service reset is not available yet. Contact the site administrator for help.
+          Forgot your password? Ask the site administrator for a reset link, then <Link href="/reset-password" className="font-semibold underline underline-offset-2">set a new password here</Link>.
         </p>
       </form>
     </div>

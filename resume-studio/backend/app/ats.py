@@ -155,7 +155,18 @@ def _resume_text(resume: Resume) -> str:
         parts.extend(job.bullets)
     for edu in resume.education:
         parts.append(f"{edu.degree} {edu.school}")
-    return "\n".join(parts) or resume.raw_text
+    for proj in resume.projects:
+        parts.append(f"{proj.name} {proj.detail}")
+    for pub in resume.publications:
+        parts.append(f"{pub.title} {pub.venue} {pub.year}")
+    parts.extend(resume.certifications)
+    parts.extend(resume.courses)
+    parts.extend(resume.awards)
+    parts.extend(resume.languages)
+    # Empty strings must not make the joined text truthy: parsed resumes with
+    # little structure still need their original raw text as the fallback.
+    meaningful = "\n".join(p for p in parts if p and p.strip())
+    return meaningful if meaningful.strip() else (resume.raw_text or "")
 
 
 def verdict_for(total: int) -> str:
@@ -164,6 +175,8 @@ def verdict_for(total: int) -> str:
 
 
 def score_ats(resume: Resume, job_description: str) -> ATSScore:
+    # Inline <b>/<i>/<u> are a rendering concern. Measurement reads plain text.
+    resume = resume.plain()
     text = _resume_text(resume) or resume.raw_text
     jd = job_description or ""
     jd_keywords = _keywords(jd)

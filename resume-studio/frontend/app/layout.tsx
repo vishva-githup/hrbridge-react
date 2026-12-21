@@ -39,7 +39,13 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   interactiveWidget: "resizes-content",
-  themeColor: "#F0F5FA",
+  // The studio is light-scheme by design (see :root color-scheme), in both
+  // OS schemes — so the status bar matches the paper background either way.
+  colorScheme: "light",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F0F5FA" },
+    { media: "(prefers-color-scheme: dark)", color: "#F0F5FA" },
+  ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

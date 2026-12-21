@@ -136,6 +136,17 @@ async def set_admin(user_id: str, body: AdminToggle,
     return {"ok": True, "id": str(target["id"]), "is_admin": bool(body.is_admin)}
 
 
+@router.post("/users/{user_id}/reset-token")
+async def create_reset_token(user_id: str, user: dict = Depends(auth.require_admin)):
+    """Issue a one-hour password-reset link for a user. The plaintext token
+    is returned once; the admin hands the link to the user out-of-band."""
+    _ = user
+    try:
+        return auth.create_password_reset(user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
 @router.get("/events")
 async def list_events(kind: str = "", limit: int = 100, offset: int = 0,
                       user: dict = Depends(auth.require_admin)) -> dict:

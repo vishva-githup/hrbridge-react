@@ -27,12 +27,12 @@ export function FooterNav() {
 
   return (
     <>
-      <Link href="/studio" className="transition-colors hover:text-[var(--color-ink)]">Studio</Link>
-      <Link href="/tracker" className="transition-colors hover:text-[var(--color-ink)]">Tracker</Link>
+      <Link href="/studio" className="inline-flex min-h-[44px] items-center px-2 transition-colors hover:text-[var(--color-ink)]">Studio</Link>
+      <Link href="/tracker" className="inline-flex min-h-[44px] items-center px-2 transition-colors hover:text-[var(--color-ink)]">Tracker</Link>
       {admin ? (
         <>
-          <Link href="/admin" className="transition-colors hover:text-[var(--color-ink)]">Admin portal</Link>
-          <Link href="/settings" className="transition-colors hover:text-[var(--color-ink)]">Settings</Link>
+          <Link href="/admin" className="inline-flex min-h-[44px] items-center px-2 transition-colors hover:text-[var(--color-ink)]">Admin portal</Link>
+          <Link href="/settings" className="inline-flex min-h-[44px] items-center px-2 transition-colors hover:text-[var(--color-ink)]">Settings</Link>
         </>
       ) : null}
     </>

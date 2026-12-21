@@ -5,6 +5,7 @@ import { UI_SPRING } from "@/lib/motion";
 import { useEffect, useRef, useState } from "react";
 
 import { api, type Resume } from "@/lib/api";
+import { beaconEvent } from "@/lib/api-storage";
 
 export type ExportKind = "docx" | "pdf" | "markdown";
 
@@ -115,6 +116,7 @@ export function DownloadMenu({
     setKind(next);
     rememberKind(next);
     if (next === "pdf") {
+      beaconEvent("export_print");
       window.print();
       // window.print() blocks until the dialog closes in Chrome, so the
       // confirmation lands right after: PDF never silently "did nothing".

@@ -188,7 +188,8 @@ def test_formats_themes_and_render():
     from app.templates_catalog import FORMATS
 
     formats = client.get("/api/formats").json()["formats"]
-    assert len(formats) == len(FORMATS)
+    # Public custom formats persist in the test DB across runs; count built-ins only.
+    assert len([f for f in formats if not f.get("community")]) == len(FORMATS)
     by_id = {f["id"]: f for f in formats}
     assert by_id["cascade"]["layout"] == "sidebar"
     assert by_id["cascade"]["ats_safe"] is False
@@ -266,6 +267,35 @@ def test_page_sizes_and_hidden_sections():
     assert fit_hidden.json()["resume"]["skills"] == []
 
 
+def test_profile_socials_render_and_dedupe_dedicated_fields():
+    """Snapchat/Scholar/ORCID/X profiles render as links; a LinkedIn or
+    Portfolio profile repeating the dedicated contact field renders once."""
+    resume = sample_resume()
+    resume.linkedin = "https://linkedin.com/in/ashasharma"
+    resume.profiles = [
+        {"network": "Snapchat", "handle": "asha.codes", "url": "https://snapchat.com/add/asha.codes"},
+        {"network": "Google Scholar", "handle": "", "url": "https://scholar.google.com/citations?user=AbC123"},
+        {"network": "ORCID", "handle": "0000-0002-1825-0097", "url": "https://orcid.org/0000-0002-1825-0097"},
+        {"network": "X", "handle": "asha_codes", "url": "https://x.com/asha_codes"},
+        {"network": "LinkedIn", "handle": "dup", "url": "https://linkedin.com/in/dup"},
+        {"network": "LinkedIn", "handle": "dup2", "url": "https://linkedin.com/in/dup2"},
+        {"network": "GitHub", "handle": "asha", "url": "https://github.com/asha"},
+        {"network": "GitHub", "handle": "asha2", "url": "https://github.com/asha2"},
+    ]
+    rendered = client.post("/api/render", json={"resume": resume.model_dump(), "format_id": "bridge", "theme_id": "hrbridge"})
+    assert rendered.status_code == 200, rendered.text
+    html = rendered.json()["html"]
+    assert "https://snapchat.com/add/asha.codes" in html
+    assert "https://scholar.google.com/citations?user=AbC123" in html
+    assert "https://orcid.org/0000-0002-1825-0097" in html
+    assert "https://x.com/asha_codes" in html
+    # Dedicated linkedin field (from the sample) renders once; duplicate
+    # LinkedIn/GitHub profiles never double up.
+    assert html.count("linkedin.com/in/dup") == 0
+    assert html.count("https://github.com/asha") == 1
+    assert "asha2" not in html
+
+
 def test_every_layout_renders_and_differs():
     from app.render import render_html
 
@@ -329,6 +359,48 @@ def test_proof_profiles_are_parsed_and_rendered():
     assert len(docx) > 5000
     md = client.post("/api/export-markdown", json={"resume": resume.model_dump()}).json()["markdown"]
     assert "github.com/ashadev" in md
+
+
+def test_photo_renders_only_where_formats_use_it():
+    from app.render import render_docx, render_html, validate_photo
+    from app.templates_catalog import FORMATS
+
+    tiny = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+            "AAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+    assert validate_photo(tiny) == tiny
+    assert validate_photo("https://example.com/me.jpg") == ""
+    assert validate_photo("not-a-photo") == ""
+    assert validate_photo("data:image/png;base64," + "A" * 3_000_000) == ""
+    resume = sample_resume()
+    resume.photo = tiny
+    shown = next(f.id for f in FORMATS if not f.ats_safe and f.layout != "academic")
+    assert 'alt="Profile photo"' in render_html(resume, shown, "hrbridge")
+    ats = next(f.id for f in FORMATS if f.ats_safe)
+    assert 'alt="Profile photo"' not in render_html(resume, ats, "hrbridge")
+    acad = next(f.id for f in FORMATS if f.layout == "academic")
+    assert 'alt="Profile photo"' not in render_html(resume, acad, "hrbridge")
+    assert len(render_docx(resume, shown, "hrbridge")) > 5000
+
+
+def test_inline_formatting_renders_but_never_scores():
+    from app.render import render_docx, render_html
+
+    resume = sample_resume()
+    resume.summary = "Product analyst with <b>4 years</b> in fintech."
+    resume.experience[0].bullets = ["Led <i>migration</i> to dbt, cutting refresh <u>60%</u>"]
+    html = render_html(resume, "bridge", "hrbridge")
+    assert "<b>4 years</b>" in html and "<i>migration</i>" in html and "<u>60%</u>" in html
+    assert "&lt;b&gt;" not in html
+    assert "<script>" not in html and "&lt;script&gt;" not in html
+    resume2 = sample_resume()
+    resume2.summary = "Product analyst with 4 years in fintech."
+    resume2.experience[0].bullets = ["Led migration to dbt, cutting refresh 60%"]
+    from app.ats import score_ats
+    jd = "Product Analyst. Must have SQL, Python, dbt, migration, refresh."
+    assert score_ats(resume, jd).score == score_ats(resume2, jd).score
+    md = client.post("/api/export-markdown", json={"resume": resume.model_dump()}).json()["markdown"]
+    assert "<b>" not in md and "4 years" in md
+    assert len(render_docx(resume, "bridge", "hrbridge")) > 5000
 
 
 def test_improve_suggests_proof_links_for_builder_jobs():
@@ -456,7 +528,9 @@ def test_custom_format_submit_list_upvote_and_render():
     assert public.status_code == 200, public.text
     public_id = public.json()["id"]
 
-    listed = client.get("/api/formats").json()["formats"]
+    # Anonymous listing (empty Authorization overrides the suite fixture):
+    # public formats show, the owner's private draft does not.
+    listed = client.get("/api/formats", headers={"Authorization": ""}).json()["formats"]
     assert any(f["id"] == public_id and f.get("community") for f in listed)
     assert not any(f["id"] == private.json()["id"] for f in listed)
     # Owner sees their own private draft.
@@ -598,15 +672,18 @@ class _FakeResp:
         return False
 
 
-def _enable_gemini_server_key(api_key="AIza-server-key", base_url=""):
+def _enable_gemini_server_key(api_key="AIza-server-key", base_url="", model="gemini-2.0-flash"):
     from app import db as database
     from app import server_keys
 
     server_keys.ensure_rows()
+    # The server-side model is what _resolve uses (client args are ignored),
+    # so the helper must set it explicitly — otherwise the catalog default
+    # applies on a fresh database and the transport URL changes.
     database.execute(
-        "UPDATE ai_provider_keys SET api_key = %s, enabled = 1, base_url = %s, updated_at = %s"
+        "UPDATE ai_provider_keys SET api_key = %s, enabled = 1, base_url = %s, model = %s, updated_at = %s"
         " WHERE provider = %s",
-        (api_key, base_url, database.now(), "gemini"),
+        (api_key, base_url, model, database.now(), "gemini"),
     )
 
 
@@ -1106,6 +1183,36 @@ def test_auth_signup_login_me_logout():
     assert gone.status_code == 401
 
 
+def test_delete_account_requires_password_and_erases_user():
+    import uuid as _uuid
+
+    email = f"testuser-delete-{_uuid.uuid4().hex[:8]}@example.com"
+    signup = client.post("/api/auth/signup", json={
+        "name": "Delete Me", "email": email, "password": "correct-horse-9",
+    })
+    assert signup.status_code == 200, signup.text
+    headers = {"Authorization": f"Bearer {signup.json()['token']}"}
+    # Own a library doc so the cascade has something to erase.
+    created = client.post("/api/library", headers=headers, json={
+        "name": "Doc To Erase", "resume": sample_resume().model_dump(),
+    })
+    assert created.status_code == 200, created.text
+
+    wrong = client.request("DELETE", "/api/auth/me", headers=headers, json={"password": "wrong-password"})
+    assert wrong.status_code == 422
+    assert client.get("/api/auth/me", headers=headers).status_code == 200
+
+    gone = client.request("DELETE", "/api/auth/me", headers=headers, json={"password": "correct-horse-9"})
+    assert gone.status_code == 200, gone.text
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
+    assert client.post("/api/auth/login", json={"email": email, "password": "correct-horse-9"}).status_code == 401
+    # The email is free again: the account is really gone, not just disabled.
+    again = client.post("/api/auth/signup", json={
+        "name": "Delete Me", "email": email, "password": "correct-horse-9",
+    })
+    assert again.status_code == 200, again.text
+
+
 def _auth_header(email: str, password: str = "correct-horse-9") -> dict:
     client.post("/api/auth/signup", json={"name": "Lib User", "email": email, "password": password})
     login = client.post("/api/auth/login", json={"email": email, "password": password})
@@ -1290,7 +1397,10 @@ def test_admin_users_promote_demote_guards(monkeypatch):
     admin_me = client.get("/api/auth/me", headers=admin).json()
     users = client.get("/api/admin/users", headers=admin).json()
     assert users["total"] >= 1
-    assert any(u["email"] == "suite-runner@example.com" for u in users["users"])
+    # Search instead of expecting the suite user on page one: the test DB
+    # persists across runs and the list is newest-first at 50 per page.
+    found = client.get("/api/admin/users", params={"q": "suite-runner@example.com"}, headers=admin).json()
+    assert any(u["email"] == "suite-runner@example.com" for u in found["users"])
 
     fresh = client.post("/api/auth/signup", json={
         "name": "Promote Me", "email": f"testuser-promote-{_uuid.uuid4().hex[:8]}@example.com", "password": "correct-horse-9",
@@ -1663,3 +1773,344 @@ def test_letter_spaced_pdf_extraction_parses():
     assert len(resume.experience) >= 1
     assert any("18%" in b for j in resume.experience for b in j.bullets)
     assert "S E L V A R A J A N" not in (resume.raw_text or "")
+
+
+def test_render_marks_editor_sections_and_contact_fields():
+    from app.render import render_html
+
+    resume = sample_resume()
+    html = render_html(resume, "bridge", "hrbridge")
+    assert 'data-section="contact"' in html
+    assert 'data-section="skills"' in html
+    assert 'data-section="experience"' in html
+    assert "data-rf='name'" in html
+    assert "data-rf='email'" in html
+
+
+def test_render_section_order_moves_sections():
+    from app.render import render_html
+
+    resume = sample_resume()
+    skills_first = render_html(resume, "bridge", "hrbridge", section_order=["summary", "skills", "experience", "education", "projects", "publications", "more"])
+    assert skills_first.index('data-section="skills"') < skills_first.index('data-section="experience"')
+    moved = render_html(resume, "bridge", "hrbridge", section_order=["experience", "summary", "skills", "education", "projects", "publications", "more"])
+    assert moved.index('data-section="experience"') < moved.index('data-section="skills"')
+    # Unknown keys hold their slots; mapped ones still move around them.
+    weird = render_html(resume, "bridge", "hrbridge", section_order=["scholar", "experience", "summary", "skills", "education", "projects", "publications", "more"])
+    assert weird.index('data-section="experience"') < weird.index('data-section="skills"')
+
+
+def test_render_order_flows_through_api_and_docx():
+    from io import BytesIO
+
+    from docx import Document
+
+    resume = sample_resume()
+    order = ["experience", "summary", "skills", "education", "projects", "publications", "more"]
+    moved = client.post("/api/render", json={
+        "resume": resume.model_dump(), "format_id": "bridge", "theme_id": "hrbridge",
+        "section_order": order,
+    })
+    assert moved.status_code == 200, moved.text
+    html = moved.json()["html"]
+    assert html.index('data-section="experience"') < html.index('data-section="skills"')
+    docx = client.post("/api/export-docx", json={
+        "resume": resume.model_dump(), "format_id": "bridge", "theme_id": "hrbridge",
+        "section_order": order,
+    })
+    assert docx.status_code == 200
+    texts = [p.text for p in Document(BytesIO(docx.content)).paragraphs]
+    flat = [t for t in texts if t.strip()]
+    exp_at = next(i for i, t in enumerate(flat) if t.strip().upper() == "EXPERIENCE")
+    skill_at = next(i for i, t in enumerate(flat) if t.strip().upper() == "SKILLS")
+    assert exp_at < skill_at
+
+
+def test_numbered_bullets_render_ordered_list():
+    from app.models import Resume
+    from app.render import render_html
+
+    numbered = Resume(
+        name="Asha Sharma", email="a@x.com",
+        summary="Product analyst.",
+        skills=["SQL"],
+        experience=[{"title": "Analyst", "company": "PayQ", "dates": "2021",
+                     "bullets": ["Cut refresh time 60%", "Built dashboards"], "list_style": "numbers"}],
+        education=[{"degree": "B.Com", "school": "Pune", "dates": "2019"}],
+    )
+    html = render_html(numbered, "bridge", "hrbridge")
+    assert "<ol" in html and "list-style-type:decimal" in html
+    bulleted = numbered.model_copy(deep=True)
+    bulleted.experience[0].list_style = "bullets"
+    html2 = render_html(bulleted, "bridge", "hrbridge")
+    assert "<ol" not in html2 and "list-style-type:disc" in html2
+
+
+def test_inline_formatting_renders_but_scores_plain():
+    from app.models import Resume
+    from app.render import render_html
+
+    rich = Resume(
+        name="<b>Asha</b> Sharma", email="a@x.com", phone="+91 <i>1</i>",
+        summary="Product analyst with <b>4 years</b> in fintech.",
+        skills=["<b>SQL</b>", "Python"],
+        experience=[{"title": "Senior <i>Analyst</i>", "company": "PayQ", "dates": "2021",
+                     "bullets": ["Cut refresh <b>time</b> 60%"]}],
+        education=[{"degree": "<b>B.Com</b>", "school": "Pune", "dates": "2019"}],
+    )
+    html = render_html(rich, "bridge", "hrbridge")
+    assert "<b>Asha</b> Sharma" in html
+    assert "<b>SQL</b>" in html
+    assert "Senior <i>Analyst</i>" in html
+    assert "&lt;b&gt;" not in html
+    plain = rich.plain()
+    assert plain.name == "Asha Sharma"
+    assert plain.skills == ["SQL", "Python"]
+    assert plain.experience[0].title == "Senior Analyst"
+    assert plain.experience[0].bullets == ["Cut refresh time 60%"]
+    assert plain.education[0].degree == "B.Com"
+    scored_rich = client.post("/api/ats/score", json={"resume": rich.model_dump(), "job_description": JD})
+    scored_plain = client.post("/api/ats/score", json={"resume": plain.model_dump(), "job_description": JD})
+    assert scored_rich.status_code == 200 and scored_plain.status_code == 200
+    assert scored_rich.json()["score"] == scored_plain.json()["score"]
+
+
+def test_contact_links_survive_formatting():
+    from app.models import Resume
+    from app.render import render_html
+
+    resume = sample_resume()
+    resume.email = "<b>asha.sharma</b>@email.com"
+    html = render_html(resume, "bridge", "hrbridge")
+    assert 'href="mailto:asha.sharma@email.com"' in html
+    assert "<b>asha.sharma</b>" in html
+    assert 'href="mailto:<b>' not in html
+
+
+def test_docx_numbered_lists_and_rich_text():
+    from io import BytesIO
+
+    from docx import Document
+
+    from app.models import Resume
+    from app.render import render_docx
+
+    resume = Resume(
+        name="<b>Asha</b> Sharma", email="a@x.com",
+        summary="Product analyst.",
+        skills=["<b>SQL</b>"],
+        experience=[{"title": "Analyst", "company": "PayQ", "dates": "2021",
+                     "bullets": ["Cut <b>refresh</b> time 60%", "Built dashboards"], "list_style": "numbers"}],
+        education=[{"degree": "B.Com", "school": "Pune", "dates": "2019"}],
+    )
+    doc = Document(BytesIO(render_docx(resume, "bridge", "hrbridge")))
+    paras = [p for p in doc.paragraphs if p.text.strip()]
+    numbered = [p for p in paras if p.style.name == "List Number"]
+    assert numbered, [p.style.name for p in paras]
+    assert any("Cut" in p.text and "refresh" in p.text for p in numbered)
+    assert any(r.bold and r.text.strip() == "refresh" for p in paras for r in p.runs)
+    assert not any("<b>" in p.text or "</b>" in p.text for p in paras)
+    assert any(r.text.strip() == "Asha" and r.bold for p in paras for r in p.runs)
+
+
+def test_publication_javascript_url_is_neutralized():
+    from app.models import Resume
+    from app.render import render_html
+
+    resume = Resume(
+        name="Asha", email="a@x.com",
+        publications=[{"title": "Paper", "venue": "J", "year": "2024", "url": "javascript:alert(1)"}],
+    )
+    html = render_html(resume, "bridge", "hrbridge")
+    assert "javascript:" not in html
+    assert "alert(1)" not in html
+
+
+def test_rail_docx_includes_all_bullets_and_sections():
+    from io import BytesIO
+
+    from docx import Document
+
+    from app.models import Resume
+    from app.render import render_docx
+
+    resume = Resume(
+        name="Asha", email="a@x.com",
+        experience=[{"title": "Analyst", "company": "PayQ", "dates": "2021",
+                     "bullets": [f"Bullet number {i}" for i in range(7)]}],
+        education=[{"degree": "B.Com", "school": "Pune University", "dates": "2019"}],
+        publications=[{"title": "Visible Paper", "venue": "J", "year": "2024", "url": ""}],
+        awards=["Best Award"], languages=["English"],
+    )
+    # Find a sidebar/columns format id from the catalog.
+    fmt = next(f for f in client.get("/api/formats").json()["formats"] if f.get("layout") in ("sidebar", "columns"))
+    doc = Document(BytesIO(render_docx(resume, fmt["id"], "hrbridge")))
+    text = "\n".join(p.text for p in doc.paragraphs)
+    table_text = "\n".join(c.text for t in doc.tables for row in t.rows for c in row.cells)
+    all_text = text + "\n" + table_text
+    for i in range(7):
+        assert f"Bullet number {i}" in all_text
+    assert "Visible Paper" in all_text
+    assert "Best Award" in all_text
+    assert "English" in all_text
+    assert "Pune University" in all_text
+
+
+def test_gap_map_uses_actual_jd_without_community():
+    from app import career_graph
+
+    resume = sample_resume()
+    gaps = career_graph.gap_map(resume, {"typical_skills": []}, "Must have Kubernetes, Terraform and dbt. SQL dashboards required.")
+    all_terms = " ".join(
+        g.get("gap", "") for bucket in gaps.values() for g in bucket
+    ).lower()
+    assert "kubernetes" in all_terms or "terraform" in all_terms
+
+
+def test_outcomes_count_applications_not_stage_events():
+    import uuid as _uuid
+
+    headers = _auth_header(f"testuser-outcome-{_uuid.uuid4().hex[:8]}@example.com")
+    app_id = f"app-{_uuid.uuid4().hex[:8]}"
+    for kind in ("screening", "interview", "offer", "offer"):
+        r = client.post("/api/outcomes", headers=headers, json={
+            "kind": kind, "company": "PayQ", "role": "Analyst", "format_id": "bridge",
+            "application_id": app_id,
+        })
+        assert r.status_code == 200, r.text
+    summary = client.get("/api/outcomes/summary", headers=headers).json()
+    assert summary["by_format"]["bridge"]["applications"] == 1
+    assert summary["by_format"]["bridge"]["wins"] == 1
+    assert summary["win_rate_by_format"]["bridge"] == 1.0
+
+
+def test_share_public_html_unlock_and_revoke():
+    import uuid as _uuid
+
+    email = f"testuser-share2-{_uuid.uuid4().hex[:8]}@example.com"
+    signup = client.post("/api/auth/signup", json={"name": "Sharer", "email": email, "password": "correct-horse-9"})
+    headers = {"Authorization": f"Bearer {signup.json()['token']}"}
+    resume = sample_resume()
+    resume.skills = ["SQL"]
+    created = client.post("/api/share", headers=headers, json={
+        "resume": resume.model_dump(), "format_id": "bridge", "theme_id": "hrbridge",
+        "password": "letmein123", "hidden_sections": ["education"],
+    })
+    assert created.status_code == 200, created.text
+    token = created.json()["token"]
+    # Wrong password: no data.
+    assert client.post(f"/api/share/{token}/unlock", json={"password": "nope"}).status_code == 404
+    unlocked = client.post(f"/api/share/{token}/unlock", json={"password": "letmein123"})
+    assert unlocked.status_code == 200, unlocked.text
+    body = unlocked.json()
+    assert "Asha Sharma" in body["html"]
+    assert "Pune University" not in body["html"]  # education hidden in the share
+    assert body["protected"] is True
+    # Revoke: a non-owner cannot delete it (the suite client sends its own
+    # account header), the owner can, and then the link is gone.
+    assert client.delete(f"/api/share/{token}").status_code == 404
+    assert client.delete(f"/api/share/{token}", headers=headers).status_code == 200
+    assert client.get(f"/api/share/{token}", params={"password": "letmein123"}).status_code == 404
+
+
+def test_community_redaction_strips_links_profiles_and_photo():
+    resume = sample_resume()
+    resume.profiles = [{"network": "GitHub", "handle": "asha-secret", "url": "https://github.com/asha-secret"}]
+    resume.photo = "data:image/png;base64,iVBORw0KGgo="
+    headers = _auth_header(f"testuser-commred-{__import__('uuid').uuid4().hex[:8]}@example.com")
+    created = client.post("/api/community", headers=headers, json={
+        "company": "PayQ", "role": "Analyst", "outcome": "hired",
+        "story": "I mirrored the exact JD verbs and cut refresh time by sixty percent with dbt.",
+        "changes": ["See https://github.com/asha-secret for proof"], "tips": [],
+        "resume": resume.model_dump(), "include_jd": False,
+        "job_description": "secret jd https://example.com/secret",
+    })
+    assert created.status_code == 200, created.text
+    body = created.json()
+    assert body["job_description"] == ""
+    assert "github.com" not in body["story"]
+    assert "github.com" not in " ".join(body["changes"])
+    assert body["resume"].get("profiles") in ([], None)
+    assert not body["resume"].get("photo")
+
+
+def test_markdown_honors_hidden_sections():
+    resume = sample_resume()
+    r = client.post("/api/export-markdown", json={
+        "resume": resume.model_dump(), "hidden_sections": ["education", "skills"],
+    })
+    assert r.status_code == 200, r.text
+    md = r.json()["markdown"]
+    assert "Pune University" not in md
+    assert "## Skills" not in md
+    assert "## Experience" in md
+
+
+def test_docx_filename_unicode_safe():
+    resume = sample_resume()
+    resume.name = "王小明 \"Boss\""
+    r = client.post("/api/export-docx", json={"resume": resume.model_dump(), "format_id": "bridge", "theme_id": "hrbridge"})
+    assert r.status_code == 200, r.text
+    assert "filename*=UTF-8''" in r.headers["content-disposition"]
+
+
+def test_password_reset_token_flow():
+    import time
+
+    from app import auth as auth_mod
+
+    email = f"testuser-reset-{int(time.time() * 1000)}@example.com"
+    signup = client.post("/api/auth/signup", json={
+        "name": "Reset User", "email": email, "password": "correct-horse-9",
+    }, headers=ANON)
+    assert signup.status_code == 200, signup.text
+    user_id = signup.json()["user"]["id"]
+
+    token = auth_mod.create_password_reset(user_id)["token"]
+    reset = client.post("/api/auth/reset-password", json={
+        "token": token, "new_password": "brand-new-horse-9",
+    }, headers=ANON)
+    assert reset.status_code == 200, reset.text
+
+    reuse = client.post("/api/auth/reset-password", json={
+        "token": token, "new_password": "another-horse-9",
+    }, headers=ANON)
+    assert reuse.status_code == 422
+
+    old_login = client.post("/api/auth/login", json={
+        "email": email, "password": "correct-horse-9",
+    }, headers=ANON)
+    assert old_login.status_code == 401
+    new_login = client.post("/api/auth/login", json={
+        "email": email, "password": "brand-new-horse-9",
+    }, headers=ANON)
+    assert new_login.status_code == 200, new_login.text
+
+    # The suite user is not an admin: minting tokens over HTTP must refuse.
+    forbidden = client.post(f"/api/admin/users/{user_id}/reset-token")
+    assert forbidden.status_code == 403
+
+
+def test_milestone_beacon_validates_kind():
+    ok = client.post("/api/events/milestone", json={"kind": "scored", "fingerprint": "abc123"})
+    assert ok.status_code == 200, ok.text
+    bad = client.post("/api/events/milestone", json={"kind": "nope"})
+    assert bad.status_code == 422
+
+
+def test_render_cache_returns_same_html():
+    body = {"resume": sample_resume().model_dump(), "format_id": "bridge", "theme_id": "hrbridge"}
+    first = client.post("/api/render", json=body)
+    second = client.post("/api/render", json=body)
+    assert first.status_code == 200 and second.status_code == 200
+    assert first.json()["html"] == second.json()["html"]
+
+
+def test_rate_limit_buckets():
+    from app.gating import _rate_limited
+
+    for _ in range(120):
+        assert not _rate_limited("ratelimit-unit-user", "POST", "/api/clarity")
+    assert _rate_limited("ratelimit-unit-user", "POST", "/api/clarity")
+    assert not _rate_limited("ratelimit-unit-user", "GET", "/api/clarity")
+    assert not _rate_limited("ratelimit-other-user", "POST", "/api/clarity")

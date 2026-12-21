@@ -21,10 +21,10 @@ export default function FooterBlock() {
         <div className="flex flex-col items-start gap-3 sm:items-end">
           <p className="flex flex-wrap gap-5 text-sm">
             <FooterNav />
-            <Link href="/privacy" className="text-muted-foreground transition-colors hover:text-foreground">
+            <Link href="/privacy" className="inline-flex min-h-[44px] items-center px-2 text-muted-foreground transition-colors hover:text-foreground">
               Privacy
             </Link>
-            <Link href="/terms" className="text-muted-foreground transition-colors hover:text-foreground">
+            <Link href="/terms" className="inline-flex min-h-[44px] items-center px-2 text-muted-foreground transition-colors hover:text-foreground">
               Terms
             </Link>
           </p>

@@ -23,6 +23,7 @@ frontend/test-results/
 frontend/playwright-report/
 backend/.pytest_cache/
 .pytest_cache/
+backend/backups/
 
 # Agent tooling (local-only sessions, critiques, MCP wiring)
 .reticle/

@@ -151,17 +151,29 @@ def interview_readiness(resume: Resume) -> dict:
 
 
 def log_outcome(user_id: str, kind: str, company: str = "", role: str = "",
-                format_id: str = "", detail: str = "") -> dict:
+                format_id: str = "", detail: str = "", application_id: str = "") -> dict:
     """Outcome logging (item 23): callbacks and rejections, tied to the
-    format that produced them, feeding the win-rate picture."""
+    format that produced them, feeding the win-rate picture. When an
+    application_id is supplied, the same application+stage is logged once
+    even if the card is dragged back and forth."""
     from app import ai_learn
+    from app import db as store
 
     kind = (kind or "").strip().lower()
     if kind not in ("callback", "screening", "interview", "offer", "rejected"):
         raise ValueError("Outcome must be one of: callback, screening, interview, offer, rejected.")
-    ai_learn.log_event(user_id or None, f"outcome:{kind}",
-                       f"{company} | {role} | {format_id}".strip(" |")[:200], detail[:500])
-    return {"ok": True, "kind": kind}
+    app_id = (application_id or "").strip()[:120]
+    key = f"{company} | {role} | {format_id} | {app_id}".strip(" |")[:200]
+    event_kind = f"outcome:{kind}"
+    if app_id and user_id:
+        existing = store.fetchone(
+            "SELECT id FROM ai_events WHERE user_id = %s AND kind = %s AND key LIKE %s",
+            (user_id, event_kind, f"%| {app_id}"),
+        )
+        if existing:
+            return {"ok": True, "kind": kind, "duplicate": True}
+    ai_learn.log_event(user_id or None, event_kind, key, detail[:500])
+    return {"ok": True, "kind": kind, "duplicate": False}
 
 
 def outcome_summary(user_id: str) -> dict:
@@ -176,20 +188,32 @@ def outcome_summary(user_id: str) -> dict:
         (user_id, "outcome:%"),
     )
     by_kind: dict[str, int] = {}
-    by_format: dict[str, dict[str, int]] = {}
+    # Per-application accounting: one application moving Screening ->
+    # Interview -> Offer is ONE application with a win, not three
+    # applications and two wins. Identity comes from the application_id
+    # field in the key when present, else company|role.
+    apps: dict[str, dict] = {}
     recent = []
     for row in rows:
         kind = str(row.get("kind", "")).replace("outcome:", "")
         by_kind[kind] = by_kind.get(kind, 0) + 1
         parts = [p.strip() for p in str(row.get("key", "")).split("|")]
         fmt = parts[2] if len(parts) > 2 and parts[2] else "unknown"
-        bucket = by_format.setdefault(fmt, {"applications": 0, "wins": 0})
-        bucket["applications"] += 1
-        if kind in ("interview", "offer", "callback"):
-            bucket["wins"] += 1
+        app_id = parts[3] if len(parts) > 3 and parts[3] else ""
+        company_role = "|".join(parts[:2]) if len(parts) > 1 else str(row.get("key", ""))
+        app_key = app_id or f"legacy:{company_role}"
+        app = apps.setdefault(app_key, {"format": fmt, "win": False})
+        if kind in ("interview", "offer", "callback", "hired"):
+            app["win"] = True
         if len(recent) < 20:
             recent.append({"kind": kind, "key": str(row.get("key", "")),
                            "detail": str(row.get("value", "")),
                            "created_at": float(row.get("created_at") or 0)})
+    by_format: dict[str, dict[str, int]] = {}
+    for app in apps.values():
+        bucket = by_format.setdefault(app["format"], {"applications": 0, "wins": 0})
+        bucket["applications"] += 1
+        if app["win"]:
+            bucket["wins"] += 1
     rates = {fmt: round(v["wins"] / max(1, v["applications"]), 2) for fmt, v in by_format.items()}
     return {"by_kind": by_kind, "by_format": by_format, "win_rate_by_format": rates, "recent": recent}

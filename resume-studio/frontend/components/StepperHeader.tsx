@@ -14,6 +14,7 @@ const STAGGER_SPRING = { type: "spring", bounce: 0, duration: 0.45 } as const;
 
 const SECTIONS = [
   { href: "/dashboard", label: "My resumes" },
+  { href: "/score", label: "Score" },
   { href: "/jobs", label: "Jobs" },
   { href: "/interview", label: "Interview" },
   { href: "/community", label: "Stories" },
@@ -242,7 +243,7 @@ export function StepperHeader() {
                     aria-haspopup="menu"
                     aria-label={`${user.name || user.email}: account menu`}
                     title={user.email}
-                    className="flex max-w-36 items-center gap-1.5 truncate rounded-full px-3 py-1.5 text-xs font-semibold text-white/90 transition-colors hover:bg-white/10 hover:text-white"
+                    className="flex min-h-[44px] max-w-36 items-center gap-1.5 truncate rounded-full px-3 py-1.5 text-xs font-semibold text-white/90 transition-colors hover:bg-white/10 hover:text-white"
                   >
                     <span className="truncate">{user.name}</span>
                     <motion.span
@@ -267,16 +268,16 @@ export function StepperHeader() {
                         exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -6 }}
                         transition={reduceMotion ? { duration: 0.15 } : UI_SPRING}
                       >
-                        <Link href="/profile" role="menuitem" onClick={() => setAccountOpen(false)} className="menu-hover group flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold" style={{ color: "var(--color-ink)" }}>
+                        <Link href="/profile" role="menuitem" onClick={() => setAccountOpen(false)} className="menu-hover group flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold" style={{ color: "var(--color-ink)" }}>
                           <span aria-hidden="true" className="inline-block transition-transform group-hover:translate-x-0.5"><Icon name="arrow_forward" /></span>
                           Career profile
                         </Link>
-                        <Link href="/settings" role="menuitem" onClick={() => setAccountOpen(false)} className="menu-hover group flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold" style={{ color: "var(--color-ink)" }}>
+                        <Link href="/settings" role="menuitem" onClick={() => setAccountOpen(false)} className="menu-hover group flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold" style={{ color: "var(--color-ink)" }}>
                           <span aria-hidden="true" className="inline-block transition-transform group-hover:translate-x-0.5"><Icon name="arrow_forward" /></span>
                           Settings
                         </Link>
                         {user.is_admin ? (
-                          <Link href="/admin" role="menuitem" onClick={() => setAccountOpen(false)} className="menu-hover group flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold" style={{ color: "var(--color-ink)" }}>
+                          <Link href="/admin" role="menuitem" onClick={() => setAccountOpen(false)} className="menu-hover group flex min-h-[44px] items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold" style={{ color: "var(--color-ink)" }}>
                             <span aria-hidden="true" className="inline-block transition-transform group-hover:translate-x-0.5"><Icon name="arrow_forward" /></span>
                             Admin portal
                           </Link>
@@ -285,7 +286,7 @@ export function StepperHeader() {
                           type="button"
                           role="menuitem"
                           onClick={() => { setAccountOpen(false); signOut(); }}
-                          className="menu-hover group flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold"
+                          className="menu-hover group flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold"
                           style={{ color: "var(--color-ink)" }}
                         >
                           <span aria-hidden="true" className="inline-block transition-transform group-hover:translate-x-0.5"><Icon name="arrow_forward" /></span>
@@ -297,12 +298,12 @@ export function StepperHeader() {
                 </div>
               ) : (
                 <>
-                  <Link href="/login" className="rounded-full px-3 py-1.5 text-xs font-semibold text-white/90 transition-colors hover:text-white">
+                  <Link href="/login" className="inline-flex min-h-[44px] items-center rounded-full px-3 py-1.5 text-xs font-semibold text-white/90 transition-colors hover:text-white">
                     Sign in
                   </Link>
                   <Link
                     href="/signup"
-                    className="group flex items-center gap-2 rounded-full bg-white py-1 pr-1 pl-4 text-xs font-semibold text-[var(--color-pine-deep)] shadow-sm"
+                    className="group flex min-h-[44px] items-center gap-2 rounded-full bg-white py-1 pr-1 pl-4 text-xs font-semibold text-[var(--color-pine-deep)] shadow-sm"
                   >
                     Sign up free
                     <span className="btn-orb text-sm" style={{ width: "1.75rem", height: "1.75rem" }} aria-hidden="true"><Icon name="north_east" /></span>

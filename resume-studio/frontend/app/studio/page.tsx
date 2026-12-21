@@ -226,8 +226,8 @@ export default function StudioPage() {
         <div role="alert" className="rounded-xl border-2 border-[var(--color-ember)] bg-white px-4 py-3 text-sm text-[var(--color-ember-deep)]">{error}</div>
       ) : null}
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
-        <div className="no-print space-y-4">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+        <div className="no-print min-w-0 space-y-4">
           <section className="card p-5">
             <h2 className="font-[family-name:var(--font-display)] text-base font-bold">Start from</h2>
             <p className="mt-0.5 text-xs text-[var(--color-muted)]">Clone any gallery format, including the new role recipes, then make it yours.</p>
@@ -369,11 +369,12 @@ export default function StudioPage() {
                 ))}
               </span>
             </label>
-            <label className="flex items-center gap-2 text-sm">
+            <label className="flex min-h-[44px] items-center gap-2 text-sm">
               <input
                 type="checkbox"
                 checked={recipe.compact}
                 onChange={(e) => setRecipe({ ...recipe, compact: e.target.checked })}
+                className="h-6 w-6 shrink-0"
               />
               Compact experience (3 bullets per role max)
             </label>
@@ -410,7 +411,7 @@ export default function StudioPage() {
                 type="checkbox"
                 checked={sharePublic}
                 onChange={(e) => setSharePublic(e.target.checked)}
-                className="mt-1"
+                className="mt-1 h-6 w-6 shrink-0"
               />
               <span>
                 <strong>Share with everybody.</strong> Only check this if you consent to this format listing in the gallery
@@ -451,7 +452,7 @@ export default function StudioPage() {
           </section>
         </div>
 
-        <div className="lg:sticky lg:top-20">
+        <div className="min-w-0 lg:sticky lg:top-20">
           <section aria-label="Format preview" className="card overflow-hidden">
             <div className="border-b border-[var(--color-line)] px-5 py-3">
               <p className="text-xs font-bold tracking-widest text-[var(--color-ink-soft)] uppercase">Live preview: your recipe</p>

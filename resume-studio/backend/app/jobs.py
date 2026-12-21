@@ -146,6 +146,8 @@ def _jd_keywords(jd: str, top: int = 25) -> list[tuple[str, int]]:
 
 
 def match_role(resume: Resume, role: RoleProfile) -> JobMatch:
+    resume = resume.plain()
+    text = _resume_text(resume)
     text = _resume_text(resume)
     hay = _norm(text)
 
@@ -206,11 +208,11 @@ def board_posts() -> list[dict]:
 
 def match_job_posts(resume: Resume, posts: list[dict]) -> list[dict]:
     """Rank user-pasted job posts head to head using the ATS keyword engine."""
-
+    resume = resume.plain()
     text = _resume_text(resume)
     out = []
     for post in posts:
-        jd = post.get("description", "")
+        jd = post.get("description") or post.get("text") or ""
         kws = _jd_keywords(jd)
         matched, missing, ratio = keyword_hits(text, kws)
         out.append({
